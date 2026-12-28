@@ -106,11 +106,17 @@ fun Context.toggle(text: String, value: Boolean, onChange: (Boolean) -> Unit) = 
     setOnCheckedChangeListener { _, checked -> onChange(checked) }
 }
 
-/** Pantalla con contenido desplazable que respeta las barras del sistema y el teclado. */
-fun Activity.page(header: View?, content: View, footer: View? = null) {
+private val scrollId = View.generateViewId()
+
+/**
+ * Pantalla con contenido desplazable que respeta las barras del sistema y el teclado.
+ * @param keepScroll al redibujar la misma pantalla, conserva la posición de la lista
+ */
+fun Activity.page(header: View?, content: View, footer: View? = null, keepScroll: Boolean = false) {
+    val position = if (keepScroll) findViewById<View>(scrollId)?.scrollY ?: 0 else 0
     val root = column()
     header?.let { root.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
-    val scroll = ScrollView(this).apply { isFillViewport = true; addView(content) }
+    val scroll = ScrollView(this).apply { id = scrollId; isFillViewport = true; addView(content) }
     root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
     footer?.let { root.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
     root.setOnApplyWindowInsetsListener { view, insets ->
@@ -119,6 +125,7 @@ fun Activity.page(header: View?, content: View, footer: View? = null) {
         WindowInsets.CONSUMED
     }
     setContentView(root)
+    if (position > 0) scroll.post { scroll.scrollTo(0, position) }
 }
 
 /**

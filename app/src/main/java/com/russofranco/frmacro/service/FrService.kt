@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.PendingIntent
 import android.os.Build
@@ -27,6 +28,12 @@ import com.russofranco.frmacro.core.StoppedException
 import java.util.concurrent.ConcurrentHashMap
 
 fun Context.appIntent(): Intent = packageManager.getLaunchIntentForPackage(packageName)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+/** Vuelve a la app tal como estaba (por ejemplo, con el editor abierto). */
+fun Context.returnToApp() {
+    val task = getSystemService(ActivityManager::class.java).appTasks.firstOrNull()
+    if (task != null) task.moveToFront() else startActivity(appIntent())
+}
 
 /** Servicio de accesibilidad: une disparadores, motor, pantalla y controles flotantes. */
 class FrService : AccessibilityService() {

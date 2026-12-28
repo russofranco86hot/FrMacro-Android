@@ -50,7 +50,7 @@ class MacroActivity : Activity() {
         }
         page(null, content, column(12).apply {
             put(buttons(button("Listo") { finish() }, button("▶ Probar", Colors.green) { test() }), 0)
-        })
+        }, keepScroll = true)
     }
 
     private fun test() {

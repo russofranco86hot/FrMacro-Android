@@ -2,10 +2,12 @@
 """Prueba FrMacro de extremo a extremo en un emulador ya arrancado (720x1280, 320 ppp).
 
 Cada macro de prueba se lanza sola cuando la app de demostración muestra su cabecera "CAB <nombre>".
-Uso: probar.py CARPETA_DE_RESULTADOS
+Uso: probar.py CARPETA_DE_RESULTADOS [PRUEBA...]
+En un emulador sin aceleración, alarga las esperas con la variable LENTO (por ejemplo LENTO=4).
 """
 import http.server
 import json
+import os
 import pathlib
 import re
 import struct
@@ -18,11 +20,12 @@ PACKAGE = "com.russofranco.frmacro"
 SERVICE = f"{PACKAGE}/{PACKAGE}.service.FrService"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = pathlib.Path(sys.argv[1])
+SLOW = float(os.environ.get("LENTO", "1"))
 failures = []
 
 
 def adb(*args, binary=False, timeout=120, stdin=subprocess.DEVNULL):
-    result = subprocess.run(["adb", *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, stdin=stdin)
+    result = subprocess.run(["adb", *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout * SLOW, stdin=stdin)
     return result.stdout if binary else result.stdout.decode(errors="replace")
 
 
@@ -35,13 +38,16 @@ def log():
 
 
 def shot(name):
-    (OUT / f"{name}.png").write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=subprocess.PIPE, timeout=60).stdout)
+    (OUT / f"{name}.png").write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=subprocess.PIPE, timeout=60 * SLOW).stdout)
 
 
-def expect(name, pattern, seconds):
-    end = time.time() + seconds
+def expect(name, pattern, seconds, since=None):
+    """since: nombre de la macro; sólo cuenta lo anotado desde que empezó."""
+    end = time.time() + seconds * SLOW
     while time.time() < end:
         text = log()
+        if since:
+            text = text.rpartition(f"▶ {since}\n")[2] if f"▶ {since}\n" in text else ""
         if re.search(pattern, text):
             print(f"BIEN  {name}", flush=True)
             return True
@@ -82,7 +88,9 @@ MACROS = [
     macro("Color", step("if", cond=step("c_pixel", at="700,100", color="#FFFF00", tolerance=30)), step("log", text="amarillo"), step("endif")),
     macro("Varios", step("vibrate"), step("notify", text="aviso"), step("volume", level="40"), step("clip", text="hola"), step("toast", text="hola"),
           step("set", var="z", mode="calc", value="2 * (3 + 4)"), step("extract", text="abc 123", regex="(\\d+)", var="n"),
-          step("http", url="http://10.0.2.2:8765/", path="d[1].n", var="r"), step("log", text="varios {z} {n} {r} {http_estado}"), step("key", key="home")),
+          step("http", url=f"http://10.0.2.2:{os.environ.get('PUERTO', '8765')}/", path="d[1].n", var="r"), step("log", text="varios {z} {n} {r} {http_estado}"), step("key", key="home"),
+          step("wait", ms=3000), step("open_app", app="demo.page"), step("wait_for", cond=step("c_app", app="demo.page"), timeout=15000),
+          step("log", text="reabierta={cumplido}")),
     macro("Cerrar", step("log", text="demo cerrada"), triggers=[step("t_app", app="demo.page", event="close")]),
     macro("Condicion", step("log", text="NO DEBE SALIR"), triggers=[step("t_app", app="demo.page")],
           constraints=[step("c_compare", left="{bateria}", op="lt", right="0")]),
@@ -117,7 +125,7 @@ def install():
     time.sleep(2)
     shell(f"settings put secure enabled_accessibility_services {SERVICE}; settings put secure accessibility_enabled 1")
     shell(f"cmd notification allow_listener {PACKAGE}/{PACKAGE}.service.NotificationListener")
-    for _ in range(60):
+    for _ in range(int(60 * SLOW)):
         if re.search(r"Bound services:\{Service\[label=FrMacro", shell("dumpsys accessibility")):
             return
         time.sleep(1)
@@ -139,7 +147,7 @@ def double_volume():
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    server = http.server.HTTPServer(("127.0.0.1", 8765), Server)
+    server = http.server.HTTPServer(("127.0.0.1", int(os.environ.get("PUERTO", "8765"))), Server)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     install()
     print("Android", shell("getprop ro.build.version.release").strip(), flush=True)
@@ -157,13 +165,16 @@ def main():
         ("Lista", "long", r"capturas=([4-9]|1\d)\b", 240),
         ("Copiar", "long", "copiado", 180),
     ]:
+        if sys.argv[2:] and tag not in sys.argv[2:]:
+            continue
         page(tag, mode, *extra)
-        expect(tag, pattern, seconds)
-        expect(f"{tag}-termina", f"[✔✖] {tag}", 20)
+        expect(tag, pattern, seconds, since=tag)
+        expect(f"{tag}-termina", f"✔ {tag}", 20, since=tag)
 
     page("Varios", "botones")
-    expect("Varios", "varios 14 123 b7 200", 60)
+    expect("Varios", "varios 14 123 b7 200", 60, since="Varios")
     expect("Cerrar", "demo cerrada", 30)
+    expect("Abrir", "reabierta=si", 40, since="Varios")
 
     double_volume()
     expect("Volumen", "doble volumen", 20)
@@ -189,13 +200,13 @@ def main():
 def interface():
     """Imágenes de las pantallas, para revisarlas a ojo."""
     page("nada", "botones")
-    time.sleep(4)
+    time.sleep(4 * SLOW)
     shot("1-boton")
     shell("input tap 48 548")
-    time.sleep(3)
+    time.sleep(3 * SLOW)
     shot("2-panel")
     shell(f"input keyevent 4; am start -n {PACKAGE}/.ui.MainActivity")
-    time.sleep(4)
+    time.sleep(4 * SLOW)
     shot("3-app")
 
 

@@ -143,9 +143,16 @@ class Overlays(private val service: FrService) {
         params.x = Store.bubbleX.coerceIn(0, screen.x - size)
         params.y = Store.bubbleY.coerceIn(0, screen.y - size * 2)
         view.setOnClickListener { if (service.runner.busy) service.runner.stopAll() else openPanel() }
+        var stopping = false
 
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
         view.setOnTouchListener { v, e ->
+            // Se detiene al apoyar el dedo: los toques de la macro cancelan el nuestro antes de levantarlo
+            if (e.action == MotionEvent.ACTION_DOWN) {
+                stopping = service.runner.busy
+                if (stopping) service.runner.stopAll()
+            }
+            if (stopping) return@setOnTouchListener true
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startX = params.x; startY = params.y; moved = false }
                 MotionEvent.ACTION_MOVE -> {
@@ -224,7 +231,7 @@ class Overlays(private val service: FrService) {
             macros.forEach { macro -> put(item("▶  " + macro.name) { runner.quick(macro.name, Step.of("run_macro", "macro" to macro.id)) }.apply { minHeight = service.dp(46) }, 6) }
         }
         put(service.buttons(
-            item("Abrir la app") { service.startActivity(service.appIntent()) },
+            item("Abrir la app") { service.returnToApp() },
             item("Ocultar botón") { Store.bubble = false; refresh(); message("Puedes volver a mostrarlo desde la app o los ajustes rápidos") }), 14)
     }
 
@@ -251,10 +258,10 @@ class Overlays(private val service: FrService) {
             service.label("Ve a la app y", 14f),
             service.button("◎ Marcar", Colors.accent) {
                 close(view)
-                val back = { service.startActivity(service.appIntent()) }
+                val back = { service.returnToApp() }
                 pick(kind, color, back) { value, c -> back(); done(value, c) }
             },
-            service.button("✕") { close(view); service.startActivity(service.appIntent()) })
+            service.button("✕") { close(view); service.returnToApp() })
     }
 
     private fun pick(kind: Kind, color: Boolean = false, cancelled: () -> Unit = {}, done: (String, String?) -> Unit) {
@@ -414,7 +421,7 @@ class Overlays(private val service: FrService) {
         put(service.buttons(
             service.button("Cancelar") { closePanel() },
             service.button("Guardar") { closePanel(); macro().let { Store.save(it); message("Guardada como \"${it.name}\"") } },
-            service.button("▶ Empezar", Colors.green) { closePanel(); service.runner.quick("Clicker", *macro().actions.toTypedArray()) }), 16)
+            service.button("Empezar", Colors.green) { closePanel(); service.runner.quick("Clicker", *macro().actions.toTypedArray()) }), 16)
     }
 
     @SuppressLint("ViewConstructor", "ClickableViewAccessibility")

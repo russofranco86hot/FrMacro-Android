@@ -7,6 +7,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.View
 import android.widget.LinearLayout
@@ -20,17 +22,30 @@ import java.util.UUID
 
 class MainActivity : Activity() {
     private var tab = 0
-    private val refresh: () -> Unit = { runOnUiThread { if (!isDestroyed) show() } }
+    private var shown = ""
+    private val main = Handler(Looper.getMainLooper())
+    private val redraw = Runnable { if (!isDestroyed && state() != shown) show(true) }
+    private val refresh: () -> Unit = { main.removeCallbacks(redraw); main.postDelayed(redraw, 250) }
+
+    // Redibujar cancela el toque en curso: sólo se hace si cambió algo de lo que se ve
+    private fun state(): String = "$tab ${FrService.instance != null} " + when (tab) {
+        0 -> Store.macros.joinToString { it.toJson().toString() + (FrService.instance?.runner?.isRunning(it.id) == true) }
+        3 -> Store.logText()
+        else -> ""
+    }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        // Tras instalar, el icono puede abrir una segunda pantalla inicial encima de la que ya había
+        if (!isTaskRoot && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return finish()
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
     }
 
-    override fun onResume() { super.onResume(); Store.listeners += refresh; show() }
-    override fun onPause() { Store.listeners -= refresh; super.onPause() }
+    override fun onResume() { super.onResume(); Store.listeners += refresh; show(true) }
+    override fun onPause() { Store.listeners -= refresh; main.removeCallbacks(redraw); super.onPause() }
 
-    private fun show() {
+    private fun show(keepScroll: Boolean = false) {
+        shown = state()
         val names = listOf("Macros", "Ajustes", "Variables", "Registro")
         val header = column(12).apply {
             put(label("⚡ FrMacro", 24f, Colors.accent, true), 0)
@@ -43,7 +58,7 @@ class MainActivity : Activity() {
             if (FrService.instance == null) put(accessibilityCard())
             when (tab) { 0 -> macros(this); 1 -> settings(this); 2 -> variables(this); else -> log(this) }
         }
-        page(header, content)
+        page(header, content, keepScroll = keepScroll)
     }
 
     private fun accessibilityCard(): View = card().apply {
