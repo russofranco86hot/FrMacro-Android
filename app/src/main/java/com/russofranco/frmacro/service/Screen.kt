@@ -171,13 +171,17 @@ class Screen(private val service: FrService) {
 
     fun tap(x: Int, y: Int, ms: Long = 40) = stroke(line(x, y, x, y), ms)
 
-    /** @param hold se queda quieto al final para que la página no siga por inercia */
+    /**
+     * @param hold termina casi parado para que la página no siga por inercia y se salte contenido.
+     * Quedarse quieto no basta: Android 17 calcula la velocidad con los últimos movimientos recibidos.
+     */
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long, hold: Boolean = false) {
         val path = line(x1, y1, x2, y2)
         if (!hold) return stroke(path, ms)
         val first = StrokeDescription(path, 0, ms, true)
         dispatch(GestureDescription.Builder().addStroke(first).build(), ms)
-        dispatch(GestureDescription.Builder().addStroke(first.continueStroke(line(x2, y2, x2, y2), 0, 180, false)).build(), 180)
+        val slow = line(x2, y2, x2 + (x2 - x1).coerceIn(-SLOW_PIXELS, SLOW_PIXELS), y2 + (y2 - y1).coerceIn(-SLOW_PIXELS, SLOW_PIXELS))
+        dispatch(GestureDescription.Builder().addStroke(first.continueStroke(slow, 0, 300, false)).build(), 300)
     }
 
     fun path(points: List<Point>, ms: Long) {
@@ -226,6 +230,8 @@ class Screen(private val service: FrService) {
         val done = try { future.get(ms + 5000, TimeUnit.MILLISECONDS) } catch (e: TimeoutException) { false }
         if (!done) throw IOException("Gesto interrumpido (¿tocaste la pantalla?)")
     }
+
+    private companion object { const val SLOW_PIXELS = 6 }
 }
 
 val android.content.Context.windowManager: WindowManager get() = getSystemService(WindowManager::class.java)

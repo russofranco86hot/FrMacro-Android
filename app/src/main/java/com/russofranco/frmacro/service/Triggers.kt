@@ -177,7 +177,7 @@ class Triggers(private val service: FrService) {
         val key = when (event.keyCode) { KeyEvent.KEYCODE_VOLUME_UP -> "up"; KeyEvent.KEYCODE_VOLUME_DOWN -> "down"; else -> return }
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             main.postDelayed({ press(key, "long") }, key, 700)
-            if (lastKey == event.keyCode && event.eventTime - lastPress < 400) { press(key, "double"); lastPress = 0 } else lastPress = event.eventTime
+            if (lastKey == event.keyCode && event.eventTime - lastPress < 500) { press(key, "double"); lastPress = 0 } else lastPress = event.eventTime
             lastKey = event.keyCode
         } else if (event.action == KeyEvent.ACTION_UP) main.removeCallbacksAndMessages(key)
     }

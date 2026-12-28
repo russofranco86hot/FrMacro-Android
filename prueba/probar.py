@@ -161,7 +161,7 @@ def main():
         ("Region", "pages", "capturas=5", 180),
         ("Quieta", "botones", "(?s)no se movió.*capturas=1", 120),
         ("Larga", "long", "(?s)Captura larga de .* px guardada\n.*hecho", 240),
-        ("Bajar", "long", r"capturas=([6-9]|1\d)\b", 240, "--ez", "anim", "true"),
+        ("Bajar", "long", r"capturas=[67]\b", 240, "--ez", "anim", "true"),
         ("Lista", "long", r"capturas=([4-9]|1\d)\b", 240),
         ("Copiar", "long", "copiado", 180),
     ]:

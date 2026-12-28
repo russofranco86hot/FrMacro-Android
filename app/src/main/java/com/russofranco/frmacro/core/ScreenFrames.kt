@@ -36,6 +36,9 @@ class AnimationMask(width: Int, height: Int) {
         return pixels >= MIN_PIXELS
     }
 
+    /** El cambio afecta a una zona pequeña: podría ser un anuncio o un cursor y no la página. */
+    fun isSmallChange(before: Rows, after: Rows): Boolean = countChanges(before, after).count { it > 0 } <= stepsSeen.size / 10
+
     private fun isAnimatedNear(column: Int, row: Int): Boolean {
         for (y in maxOf(0, row - 1)..minOf(rows - 1, row + 1))
             for (x in maxOf(0, column - 1)..minOf(columns - 1, column + 1)) {
@@ -212,6 +215,7 @@ object ScrollLoop {
             if (!screen.sameApp()) return ScrollEnd.APP_CHANGED to count
 
             frame = settle(screen, screen.grab(), mask)
+            frame = watchSmallChange(screen, last, frame, mask)
             if (frame.rows.size == last.size && frame.rows[0].size == last[0].size && !mask.isRealChange(last, frame.rows)) {
                 screen.discard(frame)
                 if (stopAtEnd && ++still >= STILL_ATTEMPTS)
@@ -239,6 +243,22 @@ object ScrollLoop {
             screen.discard(frame)
             frame = next
             if (still) break
+        }
+        return frame
+    }
+
+    // Un parpadeo lento puede pasar inadvertido entre dos imágenes: se observa un poco más sin tocar nada
+    private fun <T> watchSmallChange(screen: Screen<T>, last: Rows, first: Frame<T>, mask: AnimationMask): Frame<T> {
+        var frame = first
+        if (frame.rows.size != last.size || frame.rows[0].size != last[0].size) return frame
+        for (i in 0 until 4) {
+            if (!mask.isRealChange(last, frame.rows) || !mask.isSmallChange(last, frame.rows)) break
+            screen.sleep(150)
+            val next = screen.grab()
+            if (next.rows.size != frame.rows.size || next.rows[0].size != frame.rows[0].size) { screen.discard(next); break }
+            mask.observe(frame.rows, next.rows, true)
+            screen.discard(frame)
+            frame = next
         }
         return frame
     }

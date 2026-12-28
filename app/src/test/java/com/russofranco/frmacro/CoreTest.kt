@@ -165,7 +165,7 @@ class CoreTest {
     @Test fun stitchWithBars() = stitch(50, 0, 170)
     @Test fun stitchWithSideMenu() = stitch(50, 110, 300)
 
-    private class FakeScreen(val pages: Int, val animated: Boolean) : ScrollLoop.Screen<Int> {
+    private class FakeScreen(val pages: Int, val animated: Boolean, val blink: Int = 0) : ScrollLoop.Screen<Int> {
         var page = 0
         var tick = 0
         var alive = 0
@@ -173,6 +173,7 @@ class CoreTest {
             tick++; alive++
             val rows = Array(480) { y -> IntArray(480) { x -> if (y in 100..140 && x in page * 40..page * 40 + 60) 1 else 0 } }
             if (animated) for (y in 400..420) for (x in 0..20) rows[y][x + tick % 5 * 20] = 7
+            if (blink > 0) for (y in 300..340) for (x in 0..200) rows[y][x] = tick / blink % 2 + 8
             return ScrollLoop.Frame(rows, page)
         }
         override fun discard(frame: ScrollLoop.Frame<Int>) { alive-- }
@@ -189,6 +190,11 @@ class CoreTest {
             assertEquals(ScrollEnd.END to 8, result)
             assertEquals((0..7).toList(), seen)
             assertEquals("imágenes sin liberar", 8, screen.alive)
+        }
+        for (blink in 2..4) { // Parpadeo más lento que las capturas
+            val screen = FakeScreen(8, false, blink)
+            assertEquals(ScrollEnd.END to 8, ScrollLoop.run(screen, 0, true, 0) { _, _ -> true })
+            assertEquals(8, screen.alive)
         }
         assertEquals(ScrollEnd.NEVER_MOVED to 1, ScrollLoop.run(FakeScreen(1, false), 0, true, 0) { _, _ -> true })
         assertEquals(ScrollEnd.LIMIT to 3, ScrollLoop.run(FakeScreen(8, false), 0, true, 3) { _, _ -> true })
