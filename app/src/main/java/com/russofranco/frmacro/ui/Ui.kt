@@ -1,0 +1,223 @@
+package com.russofranco.frmacro.ui
+
+import android.app.Activity
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowInsets
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import com.russofranco.frmacro.core.Catalog
+import com.russofranco.frmacro.core.Field
+import com.russofranco.frmacro.core.Kind
+import com.russofranco.frmacro.core.Role
+import com.russofranco.frmacro.core.Schedule
+import com.russofranco.frmacro.core.Step
+import com.russofranco.frmacro.Store
+
+object Colors {
+    val background = Color.parseColor("#181825")
+    val card = Color.parseColor("#27273A")
+    val field = Color.parseColor("#363650")
+    val text = Color.parseColor("#E4E8F7")
+    val dim = Color.parseColor("#A6ADC8")
+    val accent = Color.parseColor("#89B4FA")
+    val green = Color.parseColor("#A6E3A1")
+    val red = Color.parseColor("#F38BA8")
+}
+
+fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
+
+fun shape(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = radius.toFloat() }
+
+private fun pressable(color: Int, radius: Int) =
+    RippleDrawable(ColorStateList.valueOf(Color.argb(60, 255, 255, 255)), shape(color, radius), shape(Color.WHITE, radius))
+
+fun Context.label(text: CharSequence, size: Float = 15f, color: Int = Colors.text, bold: Boolean = false) = TextView(this).apply {
+    this.text = text
+    textSize = size
+    setTextColor(color)
+    if (bold) typeface = Typeface.DEFAULT_BOLD
+}
+
+fun Context.button(text: CharSequence, color: Int = Colors.field, onClick: () -> Unit) = label(text).apply {
+    gravity = Gravity.CENTER
+    minHeight = dp(46)
+    setPadding(dp(14), dp(8), dp(14), dp(8))
+    background = pressable(color, dp(12))
+    if (color == Colors.accent || color == Colors.green || color == Colors.red) { setTextColor(Colors.background); typeface = Typeface.DEFAULT_BOLD }
+    setOnClickListener { onClick() }
+}
+
+fun Context.column(padding: Int = 0) = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; dp(padding).let { setPadding(it, it, it, it) } }
+fun Context.row() = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+
+fun Context.card(onClick: (() -> Unit)? = null) = column(12).apply {
+    background = if (onClick == null) shape(Colors.card, dp(14)) else pressable(Colors.card, dp(14))
+    onClick?.let { action -> setOnClickListener { action() } }
+}
+
+/** Añade con ancho completo y separación superior. */
+fun LinearLayout.put(view: View, top: Int = 8) = view.also {
+    addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(top) })
+}
+
+/** Reparte el ancho a partes iguales. */
+fun Context.buttons(vararg views: View) = row().apply {
+    views.forEachIndexed { i, view -> addView(view, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (i > 0) marginStart = dp(8) }) }
+}
+
+fun LinearLayout.fill(view: View) = view.also { addView(it, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)) }
+
+fun Context.input(value: String, hint: String = "", type: Int = InputType.TYPE_CLASS_TEXT, onChange: (String) -> Unit) = EditText(this).apply {
+    inputType = type
+    setText(value)
+    this.hint = hint
+    setTextColor(Colors.text)
+    setHintTextColor(Colors.dim)
+    textSize = 16f
+    background = shape(Colors.field, dp(10))
+    setPadding(dp(12), dp(10), dp(12), dp(10))
+    addTextChangedListener(object : android.text.TextWatcher {
+        override fun afterTextChanged(s: android.text.Editable) = onChange(s.toString())
+        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+    })
+}
+
+fun Context.toggle(text: String, value: Boolean, onChange: (Boolean) -> Unit) = Switch(this).apply {
+    this.text = text
+    textSize = 15f
+    setTextColor(Colors.text)
+    minHeight = dp(44)
+    isChecked = value
+    setOnCheckedChangeListener { _, checked -> onChange(checked) }
+}
+
+/** Pantalla con contenido desplazable que respeta las barras del sistema y el teclado. */
+fun Activity.page(header: View?, content: View, footer: View? = null) {
+    val root = column()
+    header?.let { root.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
+    val scroll = ScrollView(this).apply { isFillViewport = true; addView(content) }
+    root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+    footer?.let { root.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
+    root.setOnApplyWindowInsetsListener { view, insets ->
+        val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout())
+        view.setPadding(i.left, i.top, i.right, i.bottom)
+        WindowInsets.CONSUMED
+    }
+    setContentView(root)
+}
+
+/**
+ * Formulario de un paso, generado a partir de su [Step.spec]. Todo se despliega en el sitio,
+ * sin ventanas emergentes, para que también funcione en los paneles flotantes.
+ * @param pick pide elegir un punto o una zona en la pantalla; devuelve el valor y el color del punto
+ */
+class StepForm(context: Context, private val step: Step, private val pick: (Kind, (String, String?) -> Unit) -> Unit) : LinearLayout(context) {
+    init { orientation = VERTICAL; build() }
+
+    fun build() {
+        removeAllViews()
+        val spec = step.spec ?: return
+        if (spec.help.isNotEmpty()) put(context.label(spec.help, 13f, Colors.dim))
+        spec.fields.forEach forField@{ field ->
+            field.onlyIf?.let { (key, values) -> step.text(key) in values }?.let { visible -> if (!visible) return@forField }
+            if (field.kind != Kind.BOOL) put(context.label(field.label, 13f, Colors.dim), 12)
+            put(editor(field), 4)
+        }
+    }
+
+    private fun editor(field: Field): View {
+        val value = step.text(field.key)
+        val set: (String) -> Unit = { step.set(field.key, it) }
+        return when (field.kind) {
+            Kind.TEXT, Kind.TIME -> context.input(value, field.hint.ifEmpty { if (field.kind == Kind.TIME) "HH:MM" else "" }, onChange = set)
+            Kind.LONG_TEXT -> context.input(value, field.hint, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE, set).apply { minLines = 2; maxLines = 8 }
+            // Teclado normal: también se admiten variables como {ciclo}
+            Kind.NUMBER -> context.input(value, onChange = set)
+            Kind.BOOL -> context.toggle(field.label, step.bool(field.key)) { set(it.toString()) }
+            Kind.CHOICE -> expandable(field.options.firstOrNull { it.first == value }?.second ?: value, { field.options }) { set(it); build() }
+            Kind.POINT, Kind.RECT -> context.row().apply {
+                fill(context.input(value, field.hint, onChange = set))
+                addView(context.button("◎ Elegir") {
+                    pick(field.kind) { result, color ->
+                        set(result)
+                        if (step.type == "c_pixel" && color != null) step.set("color", color)
+                        build()
+                    }
+                }, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = context.dp(8) })
+            }
+            Kind.APP -> {
+                val name = if (value.isEmpty()) "Elegir app…" else appLabel(value)
+                expandable(name, { listOf("" to "(ninguna / cualquiera)") + apps() }, true) { set(it); build() }
+            }
+            Kind.MACRO -> expandable(Store.macros.firstOrNull { it.id == value }?.name ?: "Elegir macro…", { Store.macros.map { it.id to it.name } }) { set(it); build() }
+            Kind.DAYS -> context.row().apply {
+                Schedule.dayNames().forEachIndexed { i, name ->
+                    val day = '1' + i
+                    val on = day in value
+                    fill(context.button(name, if (on) Colors.accent else Colors.field) {
+                        set((if (on) value.filter { it != day } else value + day).toList().sorted().joinToString("")); build()
+                    }.apply { setPadding(0, paddingTop, 0, paddingBottom) })
+                }
+            }
+            Kind.CONDITION -> condition(field)
+        }
+    }
+
+    private fun condition(field: Field): View = context.card().apply {
+        val current = step.condition()
+        put(expandable(current?.spec?.label ?: "Elegir condición…", { Catalog.all(Role.CONSTRAINT).map { it.type to it.label } }) {
+            step.set(field.key, Step(it).toJson()); this@StepForm.build()
+        }, 0)
+        if (current != null) {
+            // Los parámetros se editan directamente sobre el JSON guardado en este paso
+            step.set(field.key, current.toJson())
+            put(StepForm(context, current, pick))
+        }
+    }
+
+    private fun expandable(text: String, options: () -> List<Pair<String, String>>, filter: Boolean = false, onPick: (String) -> Unit): View {
+        val box = context.column()
+        val list = context.column()
+        fun show(query: String) {
+            list.removeAllViews()
+            for ((id, name) in options()) if (query.isEmpty() || name.contains(query, true)) list.put(context.button(name, Colors.card) { onPick(id) }.apply { gravity = Gravity.CENTER_VERTICAL }, 4)
+        }
+        box.put(context.button("$text   ▾") {
+            if (box.childCount > 1) box.removeViews(1, box.childCount - 1)
+            else {
+                if (filter) box.put(context.input("", "Buscar…") { show(it) }, 4)
+                show("")
+                box.put(list, 0)
+            }
+        }.apply { gravity = Gravity.CENTER_VERTICAL }, 0)
+        return box
+    }
+
+    private fun apps(): List<Pair<String, String>> {
+        val launcher = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+        val manager = context.packageManager
+        return cachedApps ?: manager.queryIntentActivities(launcher, 0)
+            .map { it.activityInfo.packageName to it.loadLabel(manager).toString() }.distinctBy { it.first }.sortedBy { it.second.lowercase() }.also { cachedApps = it }
+    }
+
+    private fun appLabel(id: String) = try {
+        context.packageManager.getApplicationInfo(id, 0).loadLabel(context.packageManager).toString()
+    } catch (e: android.content.pm.PackageManager.NameNotFoundException) { id }
+
+    companion object { private var cachedApps: List<Pair<String, String>>? = null }
+}

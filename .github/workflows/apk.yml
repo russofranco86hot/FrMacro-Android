@@ -1,0 +1,56 @@
+name: APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      # Android sólo actualiza una app si está firmada siempre con la misma clave. Se crea una vez y se
+      # guarda en un borrador de release, que sólo ven quienes pueden escribir en el repositorio.
+      - name: Clave de firma
+        run: |
+          set -euo pipefail
+          export KEY="$RUNNER_TEMP/frmacro.keystore"
+          drafts=$(gh api "repos/$GH_REPO/releases?per_page=100" --paginate --jq '.[] | select(.draft and .name == "Clave de firma (no borrar)") | .assets[0].id')
+          if [ -n "$drafts" ]; then
+            gh api -H "Accept: application/octet-stream" "repos/$GH_REPO/releases/assets/$drafts" > "$KEY"
+          else
+            keytool -genkeypair -keystore "$KEY" -storepass frmacro -keypass frmacro -alias frmacro -keyalg RSA -keysize 3072 -validity 20000 -dname "CN=FrMacro"
+            gh release create clave-de-firma "$KEY" --draft --title "Clave de firma (no borrar)" --notes "Necesaria para que las actualizaciones se instalen sobre la versión anterior."
+          fi
+          keytool -list -keystore "$KEY" -storepass frmacro > /dev/null
+          echo "FRMACRO_KEYSTORE=$KEY" >> "$GITHUB_ENV"
+
+      - name: Pruebas y compilación
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease --console=plain
+
+      - name: Preparar el APK
+        run: cp app/build/outputs/apk/release/app-release.apk FrMacro.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FrMacro
+          path: FrMacro.apk
+
+      - name: Publicar
+        run: gh release create "v1.0.$GITHUB_RUN_NUMBER" FrMacro.apk --target "$GITHUB_SHA" --title "FrMacro 1.0.$GITHUB_RUN_NUMBER" --notes "Descarga FrMacro.apk en el móvil y ábrelo para instalar o actualizar." --latest
