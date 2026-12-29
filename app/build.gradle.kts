@@ -15,13 +15,13 @@ android {
         versionName = "1.0.$build"
     }
 
-    // La clave no está en el repositorio: GitHub Actions la guarda aparte (ver .github/workflows/apk.yml)
-    val keystore = System.getenv("FRMACRO_KEYSTORE")
+    // La clave no está en el repositorio: GitHub Actions la toma de los secretos (ver .github/workflows/apk.yml)
+    val keystore = System.getenv("KEYSTORE")
     if (keystore != null) signingConfigs.create("frmacro") {
         storeFile = file(keystore)
-        storePassword = "frmacro"
-        keyAlias = "frmacro"
-        keyPassword = "frmacro"
+        storePassword = System.getenv("KEYSTORE_PASSWORD")
+        keyAlias = System.getenv("KEY_ALIAS")
+        keyPassword = System.getenv("KEY_PASSWORD")
     }
 
     buildTypes {

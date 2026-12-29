@@ -25,24 +25,34 @@ jobs:
           java-version: 21
           cache: gradle
 
-      # Android sólo actualiza una app si está firmada siempre con la misma clave. Se crea una vez y se
-      # guarda en un borrador de release, que sólo ven quienes pueden escribir en el repositorio.
+      # Android sólo actualiza una app si está firmada siempre con la misma clave
       - name: Clave de firma
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          export KEY="$RUNNER_TEMP/frmacro.keystore"
-          drafts=$(gh api "repos/$GH_REPO/releases?per_page=100" --paginate --jq '.[] | select(.draft and .name == "Clave de firma (no borrar)") | .assets[0].id')
-          if [ -n "$drafts" ]; then
-            gh api -H "Accept: application/octet-stream" "repos/$GH_REPO/releases/assets/$drafts" > "$KEY"
-          else
-            keytool -genkeypair -keystore "$KEY" -storepass frmacro -keypass frmacro -alias frmacro -keyalg RSA -keysize 3072 -validity 20000 -dname "CN=FrMacro"
-            gh release create clave-de-firma "$KEY" --draft --title "Clave de firma (no borrar)" --notes "Necesaria para que las actualizaciones se instalen sobre la versión anterior."
+          missing=""
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Actions no ve estos secretos:$missing. Deben estar en Settings > Secrets and variables > Actions > Repository secrets."
+            exit 1
           fi
-          keytool -list -keystore "$KEY" -storepass frmacro > /dev/null
-          echo "FRMACRO_KEYSTORE=$KEY" >> "$GITHUB_ENV"
+          export KEYSTORE="$RUNNER_TEMP/frmacro.keystore"
+          printf %s "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE" || { echo "::error::KEYSTORE_BASE64 no es un base64 válido."; exit 1; }
+          keytool -list -keystore "$KEYSTORE" -storepass:env KEYSTORE_PASSWORD > /dev/null || { echo "::error::KEYSTORE_PASSWORD no abre el almacén de KEYSTORE_BASE64."; exit 1; }
+          keytool -list -keystore "$KEYSTORE" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" > /dev/null || { echo "::error::KEY_ALIAS no existe en el almacén."; exit 1; }
 
       - name: Pruebas y compilación
-        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease --console=plain
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: KEYSTORE="$RUNNER_TEMP/frmacro.keystore" ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease --console=plain
 
       - name: Preparar el APK
         run: cp app/build/outputs/apk/release/app-release.apk FrMacro.apk
