@@ -16,8 +16,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
-import android.text.SpannableString
-import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
@@ -58,7 +56,7 @@ class MainActivity : Activity() {
     private fun show(keepScroll: Boolean = false) {
         shown = state()
         val names = listOf("⌂\nInicio", "⚡\nMacros", "☰\nActividad", "⚙\nAjustes")
-        val header = column(12).apply { put(label(SpannableString("⚡ FrMacro").apply { setSpan(ForegroundColorSpan(Colors.green), 0, 1, 0) }, 24f, Colors.accent, true), 0) }
+        val header = column(12).apply { put(label("FrMacro", 24f, Colors.accent, true).apply { setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_bolt, 0, 0, 0); compoundDrawablePadding = dp(6) }, 0) }
         val footer = column(6).apply {
             setBackgroundColor(Colors.card)
             put(buttons(*names.mapIndexed { i, name ->

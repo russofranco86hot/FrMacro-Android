@@ -151,7 +151,7 @@ object Catalog {
     private fun touch() {
         val g = "Toques y gestos"
         a(g, "tap", "Tocar", point("at", "Punto"), number("times", "Veces", 1), number("gap", "Pausa entre toques (ms)", 100).extra(),
-            number("jitter", "Variación aleatoria (px)", 0).extra()) { "Tocar ${it.text("at")}" + if (it.long("times") > 1) " × ${it.text("times")}" else "" }
+            number("jitter", "Variación aleatoria (px)", 0).extra(), help = "Un punto fijo de la pantalla, que marcas tú.") { "Tocar ${it.text("at")}" + if (it.long("times") > 1) " × ${it.text("times")}" else "" }
         a(g, "long_press", "Mantener pulsado", point("at", "Punto"), number("ms", "Duración (ms)", 800)) { "Mantener ${it.text("at")} ${duration(it.long("ms"))}" }
         a(g, "swipe", "Deslizar", point("from", "Desde"), point("to", "Hasta"), number("ms", "Duración (ms)", 300)) { "Deslizar ${it.text("from")} → ${it.text("to")}" }
         a(g, "path", "Gesto grabado", long("path", "Recorrido (x,y x,y …)"), number("ms", "Duración (ms)", 300)) { "Gesto grabado de ${duration(it.long("ms"))}" }
@@ -172,7 +172,7 @@ object Catalog {
         val g = "Capturas"
         val target = choice("target", "Qué capturar", TARGETS)
         val area = rect("rect", "Región", region)
-        a(g, "shot", "Captura de pantalla", target, area) { "Capturar: ${option(it, "target").lowercase()}" }
+        a(g, "shot", "Captura de pantalla", target, area, help = "Una sola captura, de la ventana, la pantalla o una región.") { "Capturar: ${option(it, "target").lowercase()}" }
         a(g, "autoscroll", "Scroll automático con capturas", choice("method", "Movimiento", SCROLLS), point("at", "Punto a tocar", "method" to setOf("tap")),
             bool("end", "Detenerse al llegar al final", true), bool("pdf", "Reunirlas también en un PDF"), target, area,
             number("percent", "Recorrido (% de la pantalla)", 70).extra(), number("delay", "Espera tras cada paso (ms)", 700).extra(),
@@ -200,7 +200,7 @@ object Catalog {
 
     private fun apps() {
         val g = "Apps y conexión"
-        a(g, "open_app", "Abrir una app", app()) { "Abrir ${appName(it.text("app"))}" }
+        a(g, "open_app", "Abrir una app", app(), help = "Abre la aplicación que elijas.") { "Abrir ${appName(it.text("app"))}" }
         a(g, "open_url", "Abrir un enlace", text("url", "Dirección", "https://", "También tel:, geo:, mailto:…")) { "Abrir ${short(it.text("url"))}" }
         a(g, "share", "Compartir texto", long("text", "Texto")) { "Compartir \"${short(it.text("text"))}\"" }
         a(g, "http", "Petición web (HTTP)", choice("method", "Método", listOf("GET" to "GET", "POST" to "POST", "PUT" to "PUT", "DELETE" to "DELETE")), text("url", "Dirección", "https://"),
@@ -240,12 +240,12 @@ object Catalog {
         val cond = Field("cond", "Condición", Kind.CONDITION)
         val not = bool("not", "Al revés (si NO se cumple)")
         fun condition(it: Step) = (if (it.bool("not")) "NO " else "") + (it.condition()?.summary() ?: "(sin condición)")
-        a(g, "wait", "Esperar", number("ms", "Milisegundos", 1000), number("random", "Más un tiempo al azar de hasta (ms)", 0).extra()) { "Esperar ${duration(it.long("ms"))}" + if (it.long("random") > 0) " a ${duration(it.long("ms") + it.long("random"))}" else "" }
+        a(g, "wait", "Esperar", number("ms", "Milisegundos", 1000), number("random", "Más un tiempo al azar de hasta (ms)", 0).extra(), help = "1000 ms = 1 segundo.") { "Esperar ${duration(it.long("ms"))}" + if (it.long("random") > 0) " a ${duration(it.long("ms") + it.long("random"))}" else "" }
         a(g, "wait_for", "Esperar a que se cumpla", cond, not, number("timeout", "Como máximo (ms)", 10000), help = "Deja {cumplido} con si o no.") { "Esperar a: ${condition(it)}" }
         a(g, "if", "Si…", cond, not) { "Si ${condition(it)}" }
         a(g, "else", "Si no")
         a(g, "endif", "Fin del Si")
-        a(g, "repeat", "Repetir", number("times", "Veces (0 = sin fin)", 10), number("seconds", "Durante un máximo de segundos (0 = sin límite)", 0), help = "Deja {ciclo} con el número de vuelta.") {
+        a(g, "repeat", "Repetir", number("times", "Veces (0 = sin fin)", 10), number("seconds", "Durante un máximo de segundos (0 = sin límite)", 0), help = "Repite los pasos que pongas entre este y «Fin de repetir». Deja {ciclo} con el número de vuelta.") {
             (if (it.text("times") == "0") "Repetir sin fin" else "Repetir ${it.text("times")} veces") + if (it.long("seconds") > 0) ", ${it.text("seconds")} s como máximo" else ""
         }
         a(g, "while", "Mientras…", cond, not) { "Mientras ${condition(it)}" }

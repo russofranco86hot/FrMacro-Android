@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.Rect
+import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -26,6 +27,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.russofranco.frmacro.R
 import com.russofranco.frmacro.Store
 import com.russofranco.frmacro.core.ImageMatch
 import com.russofranco.frmacro.core.Kind
@@ -70,7 +72,7 @@ class Overlays(private val service: FrService) {
         background = shape(Colors.background, service.dp(18))
         setPadding(service.dp(8), service.dp(8), service.dp(8), service.dp(8))
         views.forEachIndexed { i, v ->
-            if (v is TextView) { v.textSize = 14f; v.isSingleLine = true; if (v.isClickable) v.setPadding(service.dp(11), v.paddingTop, service.dp(11), v.paddingBottom) }
+            if (v is TextView) { v.textSize = 14f; v.maxLines = 1; if (v.isClickable) v.setPadding(service.dp(11), v.paddingTop, service.dp(11), v.paddingBottom) }
             addView(v, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { if (i > 0) marginStart = service.dp(5) })
         }
         show(this, params(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, false).apply { y = service.dp(24) })
@@ -136,10 +138,11 @@ class Overlays(private val service: FrService) {
         if (!Store.bubble && !running) { val old = bubble; bubble = null; close(old); return }
         val view = bubble ?: createBubble().also { bubble = it }
         if (!running) done = 0
-        view.text = if (!running) "⚡" else if (done == 0) "■" else "■ $done"
+        view.text = if (!running) "" else if (done == 0) "■" else "■ $done"
         view.textSize = if (done == 0) 20f else 13f
         view.contentDescription = if (running) "Detener FrMacro" else "Abrir FrMacro"
-        view.background = shape(if (running) Colors.red else Color.argb(225, 0, 0, 0), service.dp(24))
+        val circle = shape(if (running) Colors.red else Color.argb(225, 0, 0, 0), service.dp(24))
+        view.background = if (running) circle else LayerDrawable(arrayOf(circle, service.getDrawable(R.drawable.ic_bolt))).apply { service.dp(11).let { setLayerInset(1, it, it, it, it) } }
         view.setTextColor(if (running) Colors.background else Colors.green)
         tidy()
     }
@@ -152,7 +155,7 @@ class Overlays(private val service: FrService) {
     @SuppressLint("ClickableViewAccessibility")
     private fun createBubble(): TextView {
         val size = service.dp(48)
-        val view = service.label("⚡", 20f).apply { gravity = Gravity.CENTER }
+        val view = service.label("", 20f).apply { gravity = Gravity.CENTER }
         val params = params(size, size, Gravity.TOP or Gravity.START, false)
         val screen = service.screen.size
         params.x = Store.bubbleX.coerceIn(0, screen.x - size)
@@ -255,11 +258,13 @@ class Overlays(private val service: FrService) {
 
     /** El usuario elige en la app qué hacer; aquí se le deja ir a la pantalla donde quiere hacerlo. */
     fun later(tool: String) {
+        close(laterBar)
         lateinit var view: View
         view = bar(
             service.label("Abre la pantalla que quieras", 14f),
             service.button("Empezar", Colors.green) { close(view); tool(tool) },
             service.button("✕") { close(view) })
+        laterBar = view
     }
 
     private fun tool(name: String) = when (name) {
@@ -270,6 +275,7 @@ class Overlays(private val service: FrService) {
         else -> record()
     }
 
+    private var laterBar: View? = null
     private var savedBar: View? = null
 
     fun saved(uri: Uri, text: String) {
