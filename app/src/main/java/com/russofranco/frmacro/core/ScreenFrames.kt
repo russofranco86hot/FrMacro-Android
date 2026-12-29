@@ -251,9 +251,9 @@ object ScrollLoop {
     private fun <T> watchSmallChange(screen: Screen<T>, last: Rows, first: Frame<T>, mask: AnimationMask): Frame<T> {
         var frame = first
         if (frame.rows.size != last.size || frame.rows[0].size != last[0].size) return frame
-        for (i in 0 until 4) {
+        for (pause in WATCH) {
             if (!mask.isRealChange(last, frame.rows) || !mask.isSmallChange(last, frame.rows)) break
-            screen.sleep(150)
+            screen.sleep(pause)
             val next = screen.grab()
             if (next.rows.size != frame.rows.size || next.rows[0].size != frame.rows[0].size) { screen.discard(next); break }
             mask.observe(frame.rows, next.rows, true)
@@ -264,6 +264,9 @@ object ScrollLoop {
     }
 
     private const val STILL_ATTEMPTS = 2
+
+    // Pausas desiguales: Android 11 captura una vez por segundo y el cursor de texto parpadea al mismo ritmo
+    private val WATCH = longArrayOf(150, 1250, 150, 1400)
 }
 
 object TextTools {

@@ -13,6 +13,10 @@ Automatiza el móvil: macros con disparadores, condiciones y acciones, clicker, 
 
 Las versiones nuevas se instalan encima y conservan tus macros.
 
+## Por dónde empezar
+
+En **Inicio** elige lo que quieres hacer (capturar con scroll, captura larga, copiar texto, clicker, grabar). FrMacro se aparta, abres la app que quieras y pulsas **Empezar**.
+
 ## Botón flotante ⚡
 
 Se arrastra a cualquier borde. Mientras algo se ejecuta se convierte en **■**: tócalo para detenerlo todo.
@@ -26,18 +30,23 @@ Se arrastra a cualquier borde. Mientras algo se ejecuta se convierte en **■**:
 | Copiar: De imagen | Lo mismo reconociendo el texto de fotos, vídeos o juegos (OCR en el propio móvil) |
 | Copiar: Todo / Hasta el final | Copia todo lo visible, o todo el contenido haciendo scroll |
 | QR | Lee códigos QR y de barras de la pantalla |
+| ★ Favoritas | Tus macros marcadas como favoritas, a un toque |
 | Clicker | Toca los puntos en orden, elige la pausa y las vueltas |
 | Grabar macro | Usa el móvil con normalidad: anota toques, deslizamientos y pausas |
 
 **Movimientos del scroll automático:** bajar, subir, página siguiente o anterior (deslizando), avanzar la lista por accesibilidad, tocar un punto (un botón «Siguiente») o tocar el borde derecho (lectores de libros).
 
-Las imágenes van a *Imágenes/FrMacro*; los textos, a *Documentos/FrMacro*.
+Tras una captura puedes **verla, editarla** (recortar, tapar datos, señalar), **enviarla o borrarla**. El scroll automático y la captura larga también pueden crear un **PDF**.
+
+Las imágenes van a *Imágenes/FrMacro*; los textos y PDF, a *Documentos/FrMacro*.
 
 ## Macros
 
 - **Cuándo:** hora y días, intervalo, app abierta o cerrada, notificación, texto que aparece en pantalla, botón de volumen (doble o larga), agitar, pantalla, cargador, batería, Wi-Fi, auriculares, encendido del móvil.
 - **Sólo si:** comparar variables, texto en pantalla, app abierta, franja horaria, batería, cargando, Wi-Fi, pantalla, bloqueo, auriculares, color de un punto.
-- **Hacer:** toques y gestos, tocar un botón por su texto, escribir, botones del sistema, capturas, copiar y leer texto, abrir apps y enlaces, peticiones web, notificar, hablar, vibrar, linterna, volumen, brillo, música, archivos y variables.
+- **Hacer:** toques y gestos, tocar un botón por su texto **o por su imagen** (iconos y juegos), escribir, botones del sistema, capturas, copiar y leer texto, abrir apps y enlaces, peticiones web, notificar, hablar, vibrar, linterna, volumen, brillo, música, archivos y variables.
+- **Sin miedo a equivocarte:** deshacer, probar un solo paso, desactivar pasos sin borrarlos y cambiar la velocidad de lo grabado.
+- **Lanzarlas:** desde la app, el botón flotante, un icono en la pantalla de inicio o un botón de los ajustes rápidos.
 - **Control:** Si / Si no, Repetir, Mientras, Esperar a que se cumpla, ejecutar otra macro.
 - **Variables:** escribe `{nombre}` en cualquier campo. Siempre disponibles: `{fecha}` `{hora}` `{bateria}` `{app}` `{macro}`.
 
@@ -47,6 +56,7 @@ Se pueden exportar e importar. Las importadas y las plantillas llegan **desactiv
 
 - Las apps que bloquean las capturas (bancos, vídeo con protección) no se pueden capturar.
 - Android permite unas 3 capturas por segundo como máximo.
+- La búsqueda de imágenes necesita que el icono tenga el mismo tamaño que cuando lo marcaste.
 - Al grabar, los gestos con dos dedos no se anotan; para eso está la acción *Pellizcar*.
 - La grabadora repite cada gesto cuando levantas el dedo, por eso la app responde con un ligero retraso.
 

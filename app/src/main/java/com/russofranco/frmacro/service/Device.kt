@@ -11,6 +11,7 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Point
 import android.graphics.Rect
@@ -29,11 +30,13 @@ import android.os.VibratorManager
 import android.provider.MediaStore
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
+import android.util.Base64
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.russofranco.frmacro.R
 import com.russofranco.frmacro.Store
 import com.russofranco.frmacro.core.*
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -44,6 +47,12 @@ import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
+
+/** Los recortes que buscan las macros se guardan en ellas mismas (PNG en base64): así también se exportan. */
+fun encodePicture(bitmap: Bitmap): String = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray().let { Base64.encodeToString(it, Base64.NO_WRAP) }
+fun decodePicture(text: String): Bitmap? = try { Base64.decode(text, Base64.DEFAULT).let { BitmapFactory.decodeByteArray(it, 0, it.size) } } catch (e: IllegalArgumentException) { null }
+
+fun Bitmap.pixels() = Pixels(width, height, IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) })
 
 /** Lo que hace cada acción y cómo se comprueba cada condición del [Catalog]. */
 class Device(private val service: FrService) : Host {
@@ -89,11 +98,16 @@ class Device(private val service: FrService) : Host {
             "path" -> screen.path(step.text("path").trim().split(Regex("\\s+")).map { parsePoint(it) }, step.long("ms"))
             "pinch" -> point(step, "at").let { screen.pinch(it.x, it.y, step.int("size"), step.text("dir") == "in") }
             "tap_text" -> tapText(step, run)
+            "tap_image" -> {
+                val found = waitUntil(run, step.long("timeout")) { findImage(step, run) }
+                if (!found) throw IOException("no se encontró la imagen")
+                parsePoint(Store.variable("imagen")!!).let { screen.tap(it.x, it.y) }
+            }
             "input" -> input(step)
             "scroll" -> advance(step, screen.appBounds(), false)
             "key" -> global(step.text("key"))
 
-            "shot" -> screen.save(screen.take(step.text("target"), rect(step), run).bitmap, "Captura_" + stamp(), null)
+            "shot" -> screen.save(screen.take(step.text("target"), rect(step), run).bitmap, "Captura_" + stamp(), null, saved = offer(run, "Captura guardada"))
             "autoscroll" -> autoScroll(step, run)
             "longshot" -> longShot(step, run)
 
@@ -268,15 +282,19 @@ class Device(private val service: FrService) : Host {
 
     private fun autoScroll(step: Step, run: Run) {
         val folder = "Scroll_" + stamp()
+        val pdf = if (step.bool("pdf")) PdfFile(service, "$folder.pdf") else null
         val (end, count) = try {
             ScrollLoop.run(Capturer(step, run, false), step.long("delay"), step.bool("end"), step.int("max")) { frame, number ->
                 setVariable("capturas", number.toString())
-                screen.save(frame.image.bitmap, "$folder-%04d".format(number), folder)
+                service.overlays.progress(number)
+                screen.save(frame.image.bitmap, "$folder-%04d".format(number), folder, pdf)
                 true
             }
         } catch (e: StoppedException) {
             finished("Detenido: capturas en Imágenes/FrMacro/$folder")
             throw e
+        } finally {
+            pdf?.let { screen.finish(it) }
         }
         finished(when (end) {
             ScrollEnd.END -> "Final: $count capturas en Imágenes/FrMacro/$folder"
@@ -291,7 +309,8 @@ class Device(private val service: FrService) : Host {
         var doubtful = 0
         var full = false
         try {
-            ScrollLoop.run(Capturer(step, run, true), step.long("delay"), true, step.int("max")) { frame, _ ->
+            ScrollLoop.run(Capturer(step, run, true), step.long("delay"), true, step.int("max")) { frame, number ->
+                service.overlays.progress(number)
                 val result = stitcher.add(frame.rows)
                 frame.image.bitmap.recycle()
                 if (result == Stitch.GUESSED) doubtful++
@@ -304,7 +323,10 @@ class Device(private val service: FrService) : Host {
                 val rows = stitcher.rows
                 val bitmap = Bitmap.createBitmap(rows[0].size, rows.size, Bitmap.Config.ARGB_8888)
                 rows.forEachIndexed { y, row -> bitmap.setPixels(row, 0, row.size, 0, y, row.size, 1) }
-                screen.save(bitmap, "Larga_" + stamp(), null)
+                val name = "Larga_" + stamp()
+                val pdf = if (step.bool("pdf")) PdfFile(service, "$name.pdf") else null
+                screen.save(bitmap, name, null, pdf, offer(run, "Captura larga guardada"))
+                pdf?.let { screen.finish(it) }
                 finished("Captura larga de ${rows.size} px guardada" + when {
                     full -> " (tamaño máximo alcanzado)"
                     doubtful > 0 -> " (revisa la unión)"
@@ -312,6 +334,26 @@ class Device(private val service: FrService) : Host {
                 })
             }
         }
+    }
+
+    /** Tras una captura hecha a mano ofrece verla, editarla o enviarla. En las macros no molesta. */
+    private fun offer(run: Run, text: String): ((Uri) -> Unit)? = if (run.macro.id == Runner.QUICK) ({ uri -> service.overlays.saved(uri, text) }) else null
+
+    private fun findImage(step: Step, run: Run): Boolean {
+        val wanted = picture(step.text("image"))
+        val shot = screen.take("screen", null, run)
+        val hit = try { ImageMatch.find(shot.bitmap.pixels(), wanted, step.int("similarity").coerceIn(1, 100)) } finally { shot.bitmap.recycle() }
+        if (hit != null) setVariable("imagen", "${hit.x + wanted.width / 2},${hit.y + wanted.height / 2}")
+        return hit != null
+    }
+
+    private var lastPicture: Pair<String, Pixels>? = null
+
+    @Synchronized private fun picture(text: String): Pixels {
+        require(text.isNotEmpty()) { "Falta elegir la imagen" }
+        lastPicture?.let { if (it.first == text) return it.second }
+        val bitmap = requireNotNull(decodePicture(text)) { "La imagen guardada no es válida" }
+        return bitmap.pixels().also { lastPicture = text to it; bitmap.recycle() }
     }
 
     private fun finished(text: String) { log(text); service.overlays.message(text, 4000) }
@@ -348,6 +390,9 @@ class Device(private val service: FrService) : Host {
         service.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("FrMacro", text))
 
     fun share(text: String) = open(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Compartir"))
+
+    fun shareImage(uri: Uri) = open(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/*").putExtra(Intent.EXTRA_STREAM, uri)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply { clipData = ClipData.newRawUri(null, uri) }, "Enviar"))
 
     fun open(intent: Intent) = service.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
@@ -426,6 +471,7 @@ class Device(private val service: FrService) : Host {
     override fun check(condition: Step, run: Run): Boolean = when (condition.type) {
         "c_compare" -> Expressions.compare(condition.text("left"), condition.text("op"), condition.text("right"))
         "c_text" -> texts.find(condition.text("text"), false, condition.bool("ocr")) != null
+        "c_image" -> findImage(condition, run)
         "c_app" -> service.triggers.currentApp == condition.text("app")
         "c_time" -> Schedule.inRange(condition.text("from"), condition.text("to"), condition.text("days"), LocalDateTime.now())
         "c_battery" -> Expressions.compare(battery().toString(), condition.text("op"), condition.text("level"))

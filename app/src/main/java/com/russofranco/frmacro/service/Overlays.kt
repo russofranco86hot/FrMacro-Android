@@ -2,12 +2,14 @@ package com.russofranco.frmacro.service
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -25,6 +27,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.russofranco.frmacro.Store
+import com.russofranco.frmacro.core.ImageMatch
 import com.russofranco.frmacro.core.Kind
 import com.russofranco.frmacro.core.Macro
 import com.russofranco.frmacro.core.Step
@@ -127,12 +130,19 @@ class Overlays(private val service: FrService) {
         val running = service.runner.busy
         if (!Store.bubble && !running) { val old = bubble; bubble = null; close(old); return }
         val view = bubble ?: createBubble().also { bubble = it }
-        view.text = if (running) "■" else "⚡"
+        if (!running) done = 0
+        view.text = if (!running) "⚡" else if (done == 0) "■" else "■ $done"
+        view.textSize = if (done == 0) 20f else 13f
         view.contentDescription = if (running) "Detener FrMacro" else "Abrir FrMacro"
-        view.background = shape(if (running) Colors.red else Color.argb(220, 39, 39, 58), service.dp(24))
-        view.setTextColor(if (running) Colors.background else Colors.accent)
+        view.background = shape(if (running) Colors.red else Color.argb(225, 0, 0, 0), service.dp(24))
+        view.setTextColor(if (running) Colors.background else Colors.green)
         tidy()
     }
+
+    private var done = 0
+
+    /** Muestra en el botón cuántas capturas van. */
+    fun progress(count: Int) { main.post { done = count; if (service.runner.busy) refresh() } }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun createBubble(): TextView {
@@ -227,13 +237,52 @@ class Overlays(private val service: FrService) {
         put(service.buttons(item("👆 Clicker") { clicker() }, item("⏺ Grabar macro") { record() }), 6)
         val macros = Store.macros
         if (macros.isNotEmpty()) {
-            header("MIS MACROS")
-            macros.forEach { macro -> put(item("▶  " + macro.name) { runner.quick(macro.name, Step.of("run_macro", "macro" to macro.id)) }.apply { minHeight = service.dp(46) }, 6) }
+            val favorites = macros.filter { it.favorite }
+            header(if (favorites.isEmpty()) "MIS MACROS" else "FAVORITAS")
+            favorites.ifEmpty { macros }.forEach { macro -> put(item("▶  " + macro.name) { runner.quick(macro.name, Step.of("run_macro", "macro" to macro.id)) }.apply { minHeight = service.dp(46) }, 6) }
         }
         put(service.buttons(
             item("Abrir la app") { service.returnToApp() },
             item("Ocultar botón") { Store.bubble = false; refresh(); message("Puedes volver a mostrarlo desde la app o los ajustes rápidos") }), 14)
     }
+
+    // ---------- Desde la app ----------
+
+    /** El usuario elige en la app qué hacer; aquí se le deja ir a la pantalla donde quiere hacerlo. */
+    fun later(tool: String) {
+        lateinit var view: View
+        view = bar(
+            service.label("Abre la pantalla que quieras", 14f),
+            service.button("Empezar", Colors.green) { close(view); tool(tool) },
+            service.button("✕") { close(view) })
+    }
+
+    private fun tool(name: String) = when (name) {
+        "autoscroll" -> configure("autoscroll", "Scroll automático")
+        "longshot" -> configure("longshot", "Captura larga")
+        "copy" -> copyMode(false)
+        "clicker" -> clicker()
+        else -> record()
+    }
+
+    private var savedBar: View? = null
+
+    fun saved(uri: Uri, text: String) {
+        close(savedBar)
+        lateinit var view: View
+        fun go(label: String, action: () -> Unit) = service.button(label) { close(view); action() }
+        view = bar(
+            service.label("✓", 16f, Colors.green, true).apply { contentDescription = text },
+            go("Ver") { openSafely(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) },
+            go("Editar") { openSafely(Intent(service, EditActivity::class.java).setData(uri)) },
+            go("Enviar") { service.shareImage(uri) },
+            go("Borrar") { service.contentResolver.delete(uri, null, null); message("Captura borrada") },
+            go("✕") {})
+        savedBar = view
+        view.postDelayed({ close(view) }, 8000)
+    }
+
+    private fun openSafely(intent: Intent) = try { service.open(intent) } catch (e: Exception) { message("No hay ninguna app para abrirla") }
 
     /** Opciones de una captura antes de empezar; se recuerdan para la próxima vez. */
     private fun configure(type: String, title: String, step: Step = Store.quickStep(type)): Unit = openPanel {
@@ -270,10 +319,11 @@ class Overlays(private val service: FrService) {
         fun end() { close(picker); close(controls) }
         fullScreen(picker)
         controls = bar(
-            service.label(if (kind == Kind.RECT) "Arrastra la región" else "Toca el punto", 14f),
+            service.label(when (kind) { Kind.RECT -> "Arrastra la región"; Kind.IMAGE -> "Rodea el icono"; else -> "Toca el punto" }, 14f),
             service.button("✓", Colors.green) {
                 val value = picker.value() ?: return@button
                 end()
+                if (kind == Kind.IMAGE) return@button cropPicture(value, cancelled) { done(it, null) }
                 if (!color) return@button done(value, null)
                 val at = picker.point!!
                 Thread {
@@ -290,19 +340,34 @@ class Overlays(private val service: FrService) {
             service.button("✕") { end(); cancelled() })
     }
 
+    private fun cropPicture(area: String, cancelled: () -> Unit, done: (String) -> Unit) {
+        val (x, y, w, h) = area.split(',').map { it.toInt() }
+        if (w > 600 || h > 600) { message("Elige una zona más pequeña: sólo el icono", 4000); return cancelled() }
+        Thread {
+            Thread.sleep(300)
+            val text = try {
+                val shot = service.screen.take("region", Rect(x, y, x + w, y + h), null)
+                if (ImageMatch.isPlain(shot.bitmap.pixels())) throw IllegalArgumentException("Esa zona es de un solo color. Rodea algo con dibujo.")
+                encodePicture(shot.bitmap).also { shot.bitmap.recycle() }
+            } catch (e: Exception) { message(e.message ?: "No se pudo capturar"); null }
+            main.post { if (text == null) cancelled() else done(text) }
+        }.start()
+    }
+
     @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
     private class Picker(context: Context, private val kind: Kind) : View(context) {
         var point: Point? = null
         private var rect: Rect? = null
+        private val area = kind == Kind.RECT || kind == Kind.IMAGE
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Colors.accent; style = Paint.Style.STROKE; strokeWidth = context.dp(2).toFloat() }
         private val shade = Paint().apply { color = Color.argb(110, 0, 0, 0) }
 
-        fun value(): String? = if (kind == Kind.RECT) rect?.takeIf { it.width() > 10 && it.height() > 10 }?.let { "${it.left},${it.top},${it.width()},${it.height()}" }
+        fun value(): String? = if (area) rect?.takeIf { it.width() > 10 && it.height() > 10 }?.let { "${it.left},${it.top},${it.width()},${it.height()}" }
         else point?.let { "${it.x},${it.y}" }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             val x = e.rawX.toInt(); val y = e.rawY.toInt()
-            if (kind != Kind.RECT) point = Point(x, y)
+            if (!area) point = Point(x, y)
             else if (e.action == MotionEvent.ACTION_DOWN) { point = Point(x, y); rect = null }
             else point?.let { rect = Rect(minOf(it.x, x), minOf(it.y, y), maxOf(it.x, x), maxOf(it.y, y)) }
             invalidate()
@@ -317,7 +382,7 @@ class Overlays(private val service: FrService) {
             canvas.drawPaint(shade)
             canvas.restore()
             rect?.let { canvas.drawRect(it, line) }
-            if (kind != Kind.RECT) point?.let {
+            if (!area) point?.let {
                 val r = context.dp(18).toFloat()
                 canvas.drawCircle(it.x.toFloat(), it.y.toFloat(), r, line)
                 canvas.drawLine(it.x - r * 1.6f, it.y.toFloat(), it.x + r * 1.6f, it.y.toFloat(), line)
@@ -368,7 +433,7 @@ class Overlays(private val service: FrService) {
         private val selected = LinkedHashSet<TextItem>()
         private var adding = true
         private val border = Paint().apply { color = Colors.accent; style = Paint.Style.STROKE; strokeWidth = context.dp(1).toFloat() }
-        private val fill = Paint().apply { color = Color.argb(110, 137, 180, 250) }
+        private val fill = Paint().apply { color = Color.argb(100, 0, 229, 255) }
 
         fun selection() = items.filter { it in selected }.joinToString("\n") { it.text }
         fun toggleAll() { if (selected.size == items.size) selected.clear() else selected.addAll(items); invalidate() }
@@ -405,11 +470,12 @@ class Overlays(private val service: FrService) {
 
     private fun clickerOptions(points: List<Point>) = openPanel {
         val tap = Step("tap")
-        var interval = "500"; var times = "0"; var jitter = "0"
+        var (interval, times, seconds, jitter) = Store.clicker
         fun macro(): Macro {
             val clicks = points.flatMap { listOf(tap.copy().set("at", "${it.x},${it.y}").set("jitter", jitter), Step.of("wait", "ms" to interval)) }
-            return Macro(name = "Clicker de ${points.size} " + if (points.size == 1) "punto" else "puntos", actions = (listOf(Step.of("repeat", "times" to times)) + clicks + Step("endrepeat")).toMutableList())
+            return Macro(name = "Clicker de ${points.size} " + if (points.size == 1) "punto" else "puntos", actions = (listOf(Step.of("repeat", "times" to times, "seconds" to seconds)) + clicks + Step("endrepeat")).toMutableList())
         }
+        fun remember() { Store.clicker = listOf(interval, times, seconds, jitter).map { it.filter(Char::isDigit).ifEmpty { "0" } } }
         fun field(label: String, value: String, set: (String) -> Unit) {
             put(service.label(label, 13f, Colors.dim), 12)
             put(service.input(value, type = android.text.InputType.TYPE_CLASS_NUMBER, onChange = set), 4)
@@ -417,11 +483,12 @@ class Overlays(private val service: FrService) {
         put(service.label("Clicker", 19f, Colors.accent, true), 0)
         field("Pausa tras cada toque (ms)", interval) { interval = it }
         field("Vueltas (0 = hasta que lo detengas)", times) { times = it }
+        field("Parar a los segundos (0 = nunca)", seconds) { seconds = it }
         field("Variación aleatoria (px)", jitter) { jitter = it }
         put(service.buttons(
             service.button("Cancelar") { closePanel() },
-            service.button("Guardar") { closePanel(); macro().let { Store.save(it); message("Guardada como \"${it.name}\"") } },
-            service.button("Empezar", Colors.green) { closePanel(); service.runner.quick("Clicker", *macro().actions.toTypedArray()) }), 16)
+            service.button("Guardar") { remember(); closePanel(); macro().let { Store.save(it); message("Guardada como \"${it.name}\"") } },
+            service.button("Empezar", Colors.green) { remember(); closePanel(); service.runner.quick("Clicker", *macro().actions.toTypedArray()) }), 16)
     }
 
     @SuppressLint("ViewConstructor", "ClickableViewAccessibility")

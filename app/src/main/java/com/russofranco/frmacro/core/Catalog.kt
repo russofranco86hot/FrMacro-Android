@@ -1,6 +1,6 @@
 package com.russofranco.frmacro.core
 
-enum class Kind { TEXT, LONG_TEXT, NUMBER, BOOL, CHOICE, POINT, RECT, APP, TIME, DAYS, CONDITION, MACRO }
+enum class Kind { TEXT, LONG_TEXT, NUMBER, BOOL, CHOICE, POINT, RECT, APP, TIME, DAYS, CONDITION, MACRO, IMAGE }
 
 class Field(
     val key: String,
@@ -11,7 +11,11 @@ class Field(
     /** Sólo se muestra si otro campo tiene uno de estos valores. */
     val onlyIf: Pair<String, Set<String>>? = null,
     val hint: String = "",
-)
+    /** Se muestra al desplegar "Más opciones". */
+    val extra: Boolean = false,
+) {
+    fun extra() = Field(key, label, kind, default, options, onlyIf, hint, true)
+}
 
 enum class Role { TRIGGER, CONSTRAINT, ACTION }
 
@@ -35,6 +39,10 @@ class Spec(
  */
 object Catalog {
     private val specs = LinkedHashMap<String, Spec>()
+
+    /** Lo que más se usa, para mostrarlo primero. */
+    private val COMMON = listOf("tap_text", "tap", "autoscroll", "shot", "wait", "open_app", "input", "tap_image", "copy_screen", "repeat", "t_time", "t_text", "t_app", "t_volume", "t_notification")
+    fun common(role: Role): List<Spec> = COMMON.mapNotNull { specs[it] }.filter { it.role == role }
 
     fun find(type: String): Spec? = specs[type]
     fun all(role: Role): List<Spec> = specs.values.filter { it.role == role }
@@ -74,6 +82,9 @@ object Catalog {
     private fun rect(key: String, label: String, onlyIf: Pair<String, Set<String>>? = null) =
         Field(key, label, Kind.RECT, hint = "x,y,ancho,alto", onlyIf = onlyIf)
     private fun app(key: String = "app", label: String = "Aplicación") = Field(key, label, Kind.APP)
+
+    private val image = Field("image", "Imagen que buscar", Kind.IMAGE)
+    private val similarity = number("similarity", "Parecido mínimo (0-100)", 80).extra()
 
     private fun short(text: String) = text.replace('\n', ' ').let { if (it.length > 40) it.take(39) + "…" else it }
     private fun appName(id: String) = if (id.isEmpty()) "cualquier app" else id.substringAfterLast('.')
@@ -120,6 +131,7 @@ object Catalog {
         c("c_compare", "Comparar valores", text("left", "Valor", "{contador}"), choice("op", "Condición", OPS), text("right", "Con", "0"),
             help = "Usa {nombre} para leer una variable.") { "${it.text("left")} ${option(it, "op")} ${it.text("right")}" }
         c("c_text", "Hay un texto en pantalla", text("text", "Texto"), bool("ocr", "Buscar también en imágenes (OCR)")) { "Se ve \"${short(it.text("text"))}\"" }
+        c("c_image", "Hay una imagen en pantalla", image, similarity, help = "Marca un icono en la pantalla. Deja su posición en {imagen}, que puedes usar como punto.") { "Se ve la imagen" }
         c("c_app", "App en primer plano", app()) { "Está abierta ${appName(it.text("app"))}" }
         c("c_time", "Franja horaria", Field("from", "Desde", Kind.TIME, "08:00"), Field("to", "Hasta", Kind.TIME, "22:00"), Field("days", "Días", Kind.DAYS, "1234567")) {
             "De ${it.text("from")} a ${it.text("to")}, ${Schedule.daysLabel(it.text("days"))}"
@@ -138,16 +150,18 @@ object Catalog {
 
     private fun touch() {
         val g = "Toques y gestos"
-        a(g, "tap", "Tocar", point("at", "Punto"), number("times", "Veces", 1), number("gap", "Pausa entre toques (ms)", 100),
-            number("jitter", "Variación aleatoria (px)", 0)) { "Tocar ${it.text("at")}" + if (it.long("times") > 1) " × ${it.text("times")}" else "" }
+        a(g, "tap", "Tocar", point("at", "Punto"), number("times", "Veces", 1), number("gap", "Pausa entre toques (ms)", 100).extra(),
+            number("jitter", "Variación aleatoria (px)", 0).extra()) { "Tocar ${it.text("at")}" + if (it.long("times") > 1) " × ${it.text("times")}" else "" }
         a(g, "long_press", "Mantener pulsado", point("at", "Punto"), number("ms", "Duración (ms)", 800)) { "Mantener ${it.text("at")} ${duration(it.long("ms"))}" }
         a(g, "swipe", "Deslizar", point("from", "Desde"), point("to", "Hasta"), number("ms", "Duración (ms)", 300)) { "Deslizar ${it.text("from")} → ${it.text("to")}" }
         a(g, "path", "Gesto grabado", long("path", "Recorrido (x,y x,y …)"), number("ms", "Duración (ms)", 300)) { "Gesto grabado de ${duration(it.long("ms"))}" }
         a(g, "pinch", "Pellizcar", point("at", "Centro"), choice("dir", "Zoom", listOf("in" to "Acercar", "out" to "Alejar")), number("size", "Amplitud (px)", 400)) { "Pellizcar: ${option(it, "dir").lowercase()}" }
-        a(g, "tap_text", "Tocar un texto o botón", text("text", "Texto"), bool("exact", "Coincidencia exacta"), number("timeout", "Esperar hasta (ms)", 5000),
-            bool("ocr", "Buscar también en imágenes (OCR)"), help = "Busca el botón por su texto: funciona aunque cambie de sitio.") { "Tocar \"${short(it.text("text"))}\"" }
+        a(g, "tap_text", "Tocar un texto o botón", text("text", "Texto"), bool("exact", "Coincidencia exacta").extra(), number("timeout", "Esperar hasta (ms)", 5000).extra(),
+            bool("ocr", "Buscar también en imágenes (OCR)").extra(), help = "Busca el botón por su texto: funciona aunque cambie de sitio.") { "Tocar \"${short(it.text("text"))}\"" }
+        a(g, "tap_image", "Tocar una imagen o icono", image, number("timeout", "Esperar hasta (ms)", 5000).extra(), similarity,
+            help = "Marca un icono en la pantalla: FrMacro lo busca y lo toca esté donde esté. Ideal para juegos y botones sin texto. Deja su posición en {imagen}.") { "Tocar la imagen" }
         a(g, "input", "Escribir texto", long("text", "Texto"), bool("append", "Añadir a lo ya escrito"), help = "Toca antes el campo donde quieres escribir.") { "Escribir \"${short(it.text("text"))}\"" }
-        a(g, "scroll", "Hacer scroll", choice("method", "Movimiento", SCROLLS), number("percent", "Recorrido (% de la pantalla)", 60),
+        a(g, "scroll", "Hacer scroll", choice("method", "Movimiento", SCROLLS), number("percent", "Recorrido (% de la pantalla)", 60).extra(),
             point("at", "Punto", "method" to setOf("tap"))) { option(it, "method") }
         a(g, "key", "Botón del sistema", choice("key", "Botón", listOf("back" to "Atrás", "home" to "Inicio", "recents" to "Recientes",
             "notifications" to "Notificaciones", "quick" to "Ajustes rápidos", "power" to "Menú de apagado", "lock" to "Bloquear pantalla",
@@ -160,13 +174,14 @@ object Catalog {
         val area = rect("rect", "Región", region)
         a(g, "shot", "Captura de pantalla", target, area) { "Capturar: ${option(it, "target").lowercase()}" }
         a(g, "autoscroll", "Scroll automático con capturas", choice("method", "Movimiento", SCROLLS), point("at", "Punto a tocar", "method" to setOf("tap")),
-            number("percent", "Recorrido (% de la pantalla)", 70), number("delay", "Espera tras cada paso (ms)", 700),
-            bool("end", "Detenerse al llegar al final", true), number("max", "Máximo de capturas (0 = sin límite)", 300), target, area,
+            bool("end", "Detenerse al llegar al final", true), bool("pdf", "Reunirlas también en un PDF"), target, area,
+            number("percent", "Recorrido (% de la pantalla)", 70).extra(), number("delay", "Espera tras cada paso (ms)", 700).extra(),
+            number("max", "Máximo de capturas (0 = sin límite)", 300).extra(),
             help = "Avanza sola y guarda una captura por cada cambio.") {
             "Capturas con scroll: ${option(it, "method").lowercase()}" + if (it.bool("end")) ", hasta el final" else ""
         }
-        a(g, "longshot", "Captura larga", target, area, number("percent", "Recorrido (% de la zona)", 55), number("delay", "Espera tras cada paso (ms)", 500),
-            number("max", "Máximo de tramos", 60), help = "Baja hasta el final y lo une todo en una sola imagen.") { "Captura larga: ${option(it, "target").lowercase()}" }
+        a(g, "longshot", "Captura larga", target, area, bool("pdf", "Guardar también en PDF"), number("percent", "Recorrido (% de la zona)", 55).extra(),
+            number("delay", "Espera tras cada paso (ms)", 500).extra(), number("max", "Máximo de tramos", 60).extra(), help = "Baja hasta el final y lo une todo en una sola imagen.") { "Captura larga: ${option(it, "target").lowercase()}" }
     }
 
     private fun texts() {
@@ -175,7 +190,8 @@ object Catalog {
         val name = text("var", "Variable", "texto", onlyIf = "to" to setOf("var"))
         val file = text("file", "Archivo", "textos.txt", onlyIf = "to" to setOf("file"))
         a(g, "copy_screen", "Copiar todo el texto", choice("source", "Leer de", listOf("nodes" to "La app", "ocr" to "La imagen (OCR)")), to, name, file) { "Copiar el texto de la pantalla" }
-        a(g, "copy_scroll", "Copiar texto hasta el final", number("delay", "Espera tras cada paso (ms)", 500), number("max", "Máximo de pasos", 100), to, name, file,
+        a(g, "copy_scroll", "Copiar texto hasta el final", to, name, file,
+            number("delay", "Espera tras cada paso (ms)", 500).extra(), number("max", "Máximo de pasos", 100).extra(),
             help = "Hace scroll y reúne todo el texto, sin repetir.") { "Copiar todo el texto haciendo scroll" }
         a(g, "read_region", "Leer una región (OCR)", rect("rect", "Región"), text("var", "Variable", "texto")) { "Leer región en {${it.text("var")}}" }
         a(g, "read_qr", "Leer códigos QR y de barras", text("var", "Variable", "codigo")) { "Leer códigos en {${it.text("var")}}" }
@@ -188,8 +204,8 @@ object Catalog {
         a(g, "open_url", "Abrir un enlace", text("url", "Dirección", "https://", "También tel:, geo:, mailto:…")) { "Abrir ${short(it.text("url"))}" }
         a(g, "share", "Compartir texto", long("text", "Texto")) { "Compartir \"${short(it.text("text"))}\"" }
         a(g, "http", "Petición web (HTTP)", choice("method", "Método", listOf("GET" to "GET", "POST" to "POST", "PUT" to "PUT", "DELETE" to "DELETE")), text("url", "Dirección", "https://"),
-            long("headers", "Cabeceras (Nombre: valor)"), long("body", "Contenido", onlyIf = "method" to setOf("POST", "PUT")),
-            text("path", "Extraer del JSON (opcional)", hint = "datos.lista[0].nombre"), text("var", "Guardar en la variable", "respuesta"),
+            long("headers", "Cabeceras (Nombre: valor)").extra(), long("body", "Contenido", onlyIf = "method" to setOf("POST", "PUT")),
+            text("path", "Extraer del JSON (opcional)", hint = "datos.lista[0].nombre").extra(), text("var", "Guardar en la variable", "respuesta"),
             help = "Deja también {http_estado}.") { "${it.text("method")} ${short(it.text("url"))}" }
     }
 
@@ -224,12 +240,14 @@ object Catalog {
         val cond = Field("cond", "Condición", Kind.CONDITION)
         val not = bool("not", "Al revés (si NO se cumple)")
         fun condition(it: Step) = (if (it.bool("not")) "NO " else "") + (it.condition()?.summary() ?: "(sin condición)")
-        a(g, "wait", "Esperar", number("ms", "Milisegundos", 1000), number("random", "Más un tiempo al azar de hasta (ms)", 0)) { "Esperar ${duration(it.long("ms"))}" + if (it.long("random") > 0) " a ${duration(it.long("ms") + it.long("random"))}" else "" }
+        a(g, "wait", "Esperar", number("ms", "Milisegundos", 1000), number("random", "Más un tiempo al azar de hasta (ms)", 0).extra()) { "Esperar ${duration(it.long("ms"))}" + if (it.long("random") > 0) " a ${duration(it.long("ms") + it.long("random"))}" else "" }
         a(g, "wait_for", "Esperar a que se cumpla", cond, not, number("timeout", "Como máximo (ms)", 10000), help = "Deja {cumplido} con si o no.") { "Esperar a: ${condition(it)}" }
         a(g, "if", "Si…", cond, not) { "Si ${condition(it)}" }
         a(g, "else", "Si no")
         a(g, "endif", "Fin del Si")
-        a(g, "repeat", "Repetir", number("times", "Veces (0 = sin fin)", 10), help = "Deja {ciclo} con el número de vuelta.") { if (it.text("times") == "0") "Repetir sin fin" else "Repetir ${it.text("times")} veces" }
+        a(g, "repeat", "Repetir", number("times", "Veces (0 = sin fin)", 10), number("seconds", "Durante un máximo de segundos (0 = sin límite)", 0), help = "Deja {ciclo} con el número de vuelta.") {
+            (if (it.text("times") == "0") "Repetir sin fin" else "Repetir ${it.text("times")} veces") + if (it.long("seconds") > 0) ", ${it.text("seconds")} s como máximo" else ""
+        }
         a(g, "while", "Mientras…", cond, not) { "Mientras ${condition(it)}" }
         a(g, "endrepeat", "Fin de repetir")
         a(g, "break", "Salir del bucle")

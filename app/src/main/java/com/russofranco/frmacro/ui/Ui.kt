@@ -26,16 +26,17 @@ import com.russofranco.frmacro.core.Role
 import com.russofranco.frmacro.core.Schedule
 import com.russofranco.frmacro.core.Step
 import com.russofranco.frmacro.Store
+import com.russofranco.frmacro.service.decodePicture
 
 object Colors {
-    val background = Color.parseColor("#181825")
-    val card = Color.parseColor("#27273A")
-    val field = Color.parseColor("#363650")
-    val text = Color.parseColor("#E4E8F7")
-    val dim = Color.parseColor("#A6ADC8")
-    val accent = Color.parseColor("#89B4FA")
-    val green = Color.parseColor("#A6E3A1")
-    val red = Color.parseColor("#F38BA8")
+    val background = Color.parseColor("#0B0D10")
+    val card = Color.parseColor("#191D23")
+    val field = Color.parseColor("#2A3038")
+    val text = Color.parseColor("#EAF2F5")
+    val dim = Color.parseColor("#9FB0B8")
+    val accent = Color.parseColor("#00E5FF")
+    val green = Color.parseColor("#39FF14")
+    val red = Color.parseColor("#FF6B81")
 }
 
 fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
@@ -140,19 +141,61 @@ class StepForm(context: Context, private val step: Step, private val pick: (Kind
         removeAllViews()
         val spec = step.spec ?: return
         if (spec.help.isNotEmpty()) put(context.label(spec.help, 13f, Colors.dim))
-        spec.fields.forEach forField@{ field ->
-            field.onlyIf?.let { (key, values) -> step.text(key) in values }?.let { visible -> if (!visible) return@forField }
-            if (field.kind != Kind.BOOL) put(context.label(field.label, 13f, Colors.dim), 12)
-            put(editor(field), 4)
-        }
+        val (extra, main) = spec.fields.filter { field -> field.onlyIf?.let { (key, values) -> step.text(key) in values } != false }.partition { it.extra }
+        main.forEach { put(it) }
+        if (extra.isEmpty()) return
+        if (more) extra.forEach { put(it) }
+        put(context.button(if (more) "Menos opciones  ▴" else "Más opciones  ▾", Colors.background) { more = !more; build() }.apply { setTextColor(Colors.accent); textSize = 14f }, 8)
+    }
+
+    private var more = false
+
+    private fun put(field: Field) {
+        if (field.kind != Kind.BOOL) put(context.label(field.label, 13f, Colors.dim), 12)
+        put(editor(field), 4)
+    }
+
+    /** Campo de texto con un botón para insertar variables sin tener que recordarlas. */
+    private fun withVariables(input: EditText): View = context.column().apply {
+        val list = context.column()
+        put(context.row().apply {
+            fill(input)
+            addView(context.button("{ }") {
+                if (list.childCount > 0) list.removeAllViews()
+                else {
+                    list.put(context.label("Insertar un dato:", 13f, Colors.dim), 6)
+                    val names = BUILT_IN + Store.variables().keys.filter { name -> BUILT_IN.none { it.first == name } }.map { it to "variable" }
+                    names.forEach { (name, meaning) ->
+                        list.put(context.button("{$name}  ·  $meaning", Colors.card) {
+                            val at = input.selectionStart.coerceAtLeast(0)
+                            input.text.replace(at, input.selectionEnd.coerceAtLeast(at), "{$name}")
+                            list.removeAllViews()
+                        }.apply { gravity = Gravity.CENTER_VERTICAL; textSize = 14f }, 4)
+                    }
+                }
+            }.apply { contentDescription = "Insertar un dato" }, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = context.dp(8) })
+        }, 0)
+        put(list, 0)
     }
 
     private fun editor(field: Field): View {
         val value = step.text(field.key)
         val set: (String) -> Unit = { step.set(field.key, it) }
         return when (field.kind) {
-            Kind.TEXT, Kind.TIME -> context.input(value, field.hint.ifEmpty { if (field.kind == Kind.TIME) "HH:MM" else "" }, onChange = set)
-            Kind.LONG_TEXT -> context.input(value, field.hint, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE, set).apply { minLines = 2; maxLines = 8 }
+            Kind.TIME -> if (context is Activity) context.button(value.ifEmpty { "Elegir hora" }) {
+                val (hour, minute) = value.split(':').mapNotNull { it.trim().toIntOrNull() }.let { if (it.size == 2) it else listOf(8, 0) }
+                android.app.TimePickerDialog(context, { _, h, m -> set("%02d:%02d".format(java.util.Locale.ROOT, h, m)); build() }, hour.coerceIn(0, 23), minute.coerceIn(0, 59), true).show()
+            }.apply { textSize = 20f } else context.input(value, "HH:MM", onChange = set)
+            Kind.TEXT -> context.input(value, field.hint, onChange = set).let { if (field.key in PLAIN || step.spec?.role == Role.TRIGGER) it else withVariables(it) }
+            Kind.LONG_TEXT -> withVariables(context.input(value, field.hint, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE, set).apply { minLines = 2; maxLines = 8 })
+            Kind.IMAGE -> context.row().apply {
+                val bitmap = decodePicture(value)
+                fill(if (bitmap == null) context.label("Ninguna todavía", 14f, Colors.dim) else android.widget.ImageView(context).apply {
+                    setImageBitmap(bitmap); adjustViewBounds = true; maxHeight = context.dp(90); contentDescription = "Imagen elegida"
+                    scaleType = android.widget.ImageView.ScaleType.FIT_START
+                })
+                addView(context.button("◎ Marcar") { pick(field.kind) { result, _ -> set(result); build() } })
+            }
             // Teclado normal: también se admiten variables como {ciclo}
             Kind.NUMBER -> context.input(value, onChange = set)
             Kind.BOOL -> context.toggle(field.label, step.bool(field.key)) { set(it.toString()) }
@@ -226,5 +269,9 @@ class StepForm(context: Context, private val step: Step, private val pick: (Kind
         context.packageManager.getApplicationInfo(id, 0).loadLabel(context.packageManager).toString()
     } catch (e: android.content.pm.PackageManager.NameNotFoundException) { id }
 
-    companion object { private var cachedApps: List<Pair<String, String>>? = null }
+    private companion object {
+        var cachedApps: List<Pair<String, String>>? = null
+        val PLAIN = setOf("var", "regex", "color", "path") // Aquí no se esperan variables
+        val BUILT_IN = listOf("fecha" to "la fecha de hoy", "hora" to "la hora", "bateria" to "% de batería", "app" to "app abierta", "macro" to "nombre de la macro", "ciclo" to "número de vuelta")
+    }
 }

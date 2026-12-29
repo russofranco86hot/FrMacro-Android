@@ -20,14 +20,51 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityWindowInfo
 import com.russofranco.frmacro.Store
+import com.russofranco.frmacro.core.PdfWriter
 import com.russofranco.frmacro.core.Rows
 import com.russofranco.frmacro.core.Run
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+
+/** PDF en Documentos/FrMacro al que se van añadiendo capturas. Se usa sólo desde el hilo que guarda. */
+class PdfFile(private val service: FrService, val name: String) {
+    private val resolver = service.contentResolver
+    private val uri: Uri = resolver.insert(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+        put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOCUMENTS + "/FrMacro/")
+        put(MediaStore.MediaColumns.IS_PENDING, 1)
+    }) ?: throw IOException("no se pudo crear el PDF")
+    private val out = resolver.openOutputStream(uri)!!.buffered()
+    private val writer = PdfWriter(out)
+    val pages get() = writer.pages
+
+    /** Las imágenes muy altas se reparten en páginas con la proporción de un A4. */
+    fun add(bitmap: Bitmap) {
+        val most = if (bitmap.height > bitmap.width * 3) bitmap.width * PdfWriter.PAGE_HEIGHT / PdfWriter.PAGE_WIDTH else bitmap.height
+        for (top in 0 until bitmap.height step most) {
+            val height = minOf(most, bitmap.height - top)
+            val part = if (height == bitmap.height) bitmap else Bitmap.createBitmap(bitmap, 0, top, bitmap.width, height)
+            val jpeg = ByteArrayOutputStream()
+            part.compress(Bitmap.CompressFormat.JPEG, 88, jpeg)
+            if (part !== bitmap) part.recycle()
+            writer.page(jpeg.toByteArray(), bitmap.width, height)
+        }
+    }
+
+    fun finish() {
+        try {
+            if (pages > 0) writer.finish()
+        } finally { out.close() }
+        if (pages > 0) resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        else resolver.delete(uri, null, null)
+    }
+}
 
 /** Una captura y su posición en la pantalla. */
 class Shot(val bitmap: Bitmap, val left: Int, val top: Int)
@@ -129,12 +166,18 @@ class Screen(private val service: FrService) {
 
     // ---------- Guardar ----------
 
-    /** Guarda en segundo plano en Imágenes/FrMacro y libera la imagen. */
-    fun save(bitmap: Bitmap, name: String, folder: String?) {
+    /**
+     * Guarda en segundo plano en Imágenes/FrMacro y libera la imagen.
+     * @param pdf añade la imagen también a este PDF
+     * @param saved se llama en el hilo principal con la imagen ya guardada
+     */
+    fun save(bitmap: Bitmap, name: String, folder: String?, pdf: PdfFile? = null, saved: ((Uri) -> Unit)? = null) {
         pending.acquire()
         saver.execute {
             try {
-                write(bitmap, name, folder)
+                val uri = write(bitmap, name, folder)
+                pdf?.add(bitmap)
+                if (saved != null) main.post { saved(uri) }
             } catch (e: Exception) {
                 Store.log("No se pudo guardar $name: ${e.message}")
             } finally {
@@ -144,7 +187,13 @@ class Screen(private val service: FrService) {
         }
     }
 
-    private fun write(bitmap: Bitmap, name: String, folder: String?) {
+    /** Cierra el PDF cuando se hayan guardado todas sus imágenes. */
+    fun finish(pdf: PdfFile) = saver.execute {
+        try { pdf.finish(); Store.log("PDF de ${pdf.pages} páginas en Documentos/FrMacro/${pdf.name}") }
+        catch (e: Exception) { Store.log("No se pudo guardar el PDF: ${e.message}") }
+    }
+
+    private fun write(bitmap: Bitmap, name: String, folder: String?): Uri {
         // JPEG no admite más de 65535 px de alto
         val jpeg = Store.jpeg && bitmap.height < 65000
         val resolver = service.contentResolver
@@ -161,6 +210,7 @@ class Screen(private val service: FrService) {
                 if (!ok) throw IOException("error al escribir")
             }
             resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+            return uri
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e

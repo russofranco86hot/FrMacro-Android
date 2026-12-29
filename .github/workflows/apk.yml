@@ -6,20 +6,20 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: apk
 
 jobs:
+  pruebas:
+    uses: ./.github/workflows/emulador.yml
+
   apk:
     runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
@@ -62,5 +62,18 @@ jobs:
           name: FrMacro
           path: FrMacro.apk
 
+  # Sólo se publica lo que funciona en Android 11 y en Android 17
+  publicar:
+    needs: [apk, pruebas]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FrMacro
       - name: Publicar
-        run: gh release create "v1.0.$GITHUB_RUN_NUMBER" FrMacro.apk --target "$GITHUB_SHA" --title "FrMacro 1.0.$GITHUB_RUN_NUMBER" --notes "Descarga FrMacro.apk en el móvil y ábrelo para instalar o actualizar." --latest
+        run: gh release create "v1.1.$GITHUB_RUN_NUMBER" FrMacro.apk --target "$GITHUB_SHA" --title "FrMacro 1.1.$GITHUB_RUN_NUMBER" --notes "Descarga FrMacro.apk en el móvil y ábrelo para instalar o actualizar." --latest

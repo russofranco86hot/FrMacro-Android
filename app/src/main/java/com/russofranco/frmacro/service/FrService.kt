@@ -8,6 +8,7 @@ import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.Notification
 import android.app.PendingIntent
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -59,6 +60,8 @@ class FrService : AccessibilityService() {
 
     fun copy(text: String) = device.copy(text)
     fun share(text: String) = device.share(text)
+    fun shareImage(uri: Uri) = device.shareImage(uri)
+    fun open(intent: Intent) = device.open(intent)
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) { if (instance === this) triggers.onEvent(event) }
     override fun onKeyEvent(event: KeyEvent): Boolean { if (instance === this) triggers.onKey(event); return false }
@@ -125,6 +128,16 @@ class Runner(private val service: FrService, host: Device) {
         start(Macro(id = QUICK, name = name, stopOnError = false, actions = (listOf(wait) + steps).toMutableList()), manual = true)
     }
 
+    /** Prueba un solo paso de una macro. */
+    fun tryStep(step: Step) = start(Macro(id = QUICK, name = "Prueba", stopOnError = true, actions = mutableListOf(step.copy().apply { off = false })), manual = true)
+
+    /** Para accesos directos: la pone en marcha o, si ya lo está, la detiene. */
+    fun toggle(id: String) {
+        if (isRunning(id)) return stop(id)
+        val macro = Store.macros.firstOrNull { it.id == id } ?: return service.overlays.message("Esa macro ya no existe")
+        start(macro, manual = true)
+    }
+
     fun stop(id: String) { runs[id]?.stop() }
     fun stopAll() = runs.values.forEach { it.stop() }
 
@@ -170,5 +183,21 @@ class BubbleTile : TileService() {
         val settings = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (Build.VERSION.SDK_INT >= 34) startActivityAndCollapse(PendingIntent.getActivity(this, 0, settings, PendingIntent.FLAG_IMMUTABLE))
         else startActivityAndCollapse(settings)
+    }
+}
+
+/** Botón de los ajustes rápidos que lanza la macro elegida en la app. */
+class MacroTile : TileService() {
+    private fun macro() = Store.macros.firstOrNull { it.id == Store.tileMacro }
+
+    override fun onStartListening() {
+        qsTile?.apply { label = macro()?.name ?: "Macro"; state = if (macro() == null) Tile.STATE_UNAVAILABLE else Tile.STATE_INACTIVE; updateTile() }
+    }
+
+    override fun onClick() {
+        val service = FrService.instance ?: return
+        val macro = macro() ?: return
+        service.performGlobalAction(if (Build.VERSION.SDK_INT >= 31) AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE else AccessibilityService.GLOBAL_ACTION_BACK)
+        Handler(Looper.getMainLooper()).postDelayed({ service.runner.toggle(macro.id) }, 700)
     }
 }

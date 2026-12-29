@@ -39,7 +39,9 @@ interface Host {
 
 /** Ejecuta las acciones de una macro, con bloques Si / Repetir / Mientras anidados. */
 class Engine(private val host: Host) {
-    private class Loop(val start: Int, var remaining: Long, var count: Long)
+    private class Loop(val start: Int, var remaining: Long, var count: Long, val end: Long = 0) {
+        fun expired() = end != 0L && System.nanoTime() >= end
+    }
 
     fun allowed(macro: Macro, run: Run): Boolean = macro.constraints.all { host.check(filled(it, run), run) }
 
@@ -52,6 +54,7 @@ class Engine(private val host: Host) {
         while (pc < steps.size) {
             run.check()
             val step = steps[pc]
+            if (step.off) { pc++; continue }
             when (step.type) {
                 "if" -> if (!condition(step, run)) pc = jumps[pc]
                 "else" -> pc = jumps[pc]  // Se llega aquí al terminar la rama "Si"
@@ -59,10 +62,12 @@ class Engine(private val host: Host) {
 
                 "repeat" -> {
                     // 0 = sin fin
-                    val times = filled(step, run).long("times")
+                    val filled = filled(step, run)
+                    val times = filled.long("times")
+                    val seconds = filled.long("seconds")
                     if (times < 0) pc = jumps[pc]
                     else {
-                        loops.addLast(Loop(pc, if (times == 0L) Long.MAX_VALUE else times, 1))
+                        loops.addLast(Loop(pc, if (times == 0L) Long.MAX_VALUE else times, 1, if (seconds > 0) System.nanoTime() + seconds * 1_000_000_000 else 0))
                         host.setVariable("ciclo", "1")
                     }
                 }
@@ -74,7 +79,7 @@ class Engine(private val host: Host) {
                 "endrepeat" -> loops.lastOrNull()?.let { loop ->
                     run.sleep(1) // Un bucle vacío no debe acaparar el procesador
                     if (steps[loop.start].type == "while") pc = loop.start - 1
-                    else if (--loop.remaining > 0) {
+                    else if (--loop.remaining > 0 && !loop.expired()) {
                         host.setVariable("ciclo", (++loop.count).toString())
                         pc = loop.start
                     } else loops.removeLast()
@@ -96,7 +101,9 @@ class Engine(private val host: Host) {
 
     private fun execute(step: Step, run: Run) {
         try {
-            host.execute(filled(step, run), run)
+            val filled = filled(step, run)
+            if (step.type == "wait" && run.macro.speed != 100) for (key in listOf("ms", "random")) filled.set(key, filled.long(key) * 100 / run.macro.speed)
+            host.execute(filled, run)
         } catch (e: StoppedException) {
             throw e
         } catch (e: Exception) {

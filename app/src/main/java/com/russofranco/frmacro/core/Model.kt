@@ -5,7 +5,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 /** Un disparador, una condición o una acción: un tipo del [Catalog] y sus parámetros. */
-class Step(val type: String, val params: JSONObject = JSONObject()) {
+class Step(val type: String, val params: JSONObject = JSONObject(), /** Se conserva pero no se ejecuta. */ var off: Boolean = false) {
     val spec: Spec? get() = Catalog.find(type)
 
     fun text(key: String): String =
@@ -19,15 +19,15 @@ class Step(val type: String, val params: JSONObject = JSONObject()) {
     fun condition(): Step? = params.optJSONObject("cond")?.let { fromJson(it) }
 
     fun set(key: String, value: Any): Step { params.put(key, value); return this }
-    fun toJson(): JSONObject = JSONObject().put("type", type).put("params", params)
-    fun copy(): Step = Step(type, JSONObject(params.toString()))
+    fun toJson(): JSONObject = JSONObject().put("type", type).put("params", params).apply { if (off) put("off", true) }
+    fun copy(): Step = Step(type, JSONObject(params.toString()), off)
     fun summary(): String = spec?.let { it.summary(this) } ?: type
 
     companion object {
         fun of(type: String, vararg params: Pair<String, Any>): Step =
             Step(type, JSONObject().apply { params.forEach { put(it.first, it.second) } })
 
-        fun fromJson(json: JSONObject) = Step(json.getString("type"), json.optJSONObject("params") ?: JSONObject())
+        fun fromJson(json: JSONObject) = Step(json.getString("type"), json.optJSONObject("params") ?: JSONObject(), json.optBoolean("off"))
     }
 }
 
@@ -36,12 +36,16 @@ class Macro(
     var name: String = "Macro nueva",
     var enabled: Boolean = true,
     var stopOnError: Boolean = false,
+    /** Sale en el panel del botón flotante. */
+    var favorite: Boolean = false,
+    /** Velocidad de las esperas, en %. */
+    var speed: Int = 100,
     val triggers: MutableList<Step> = mutableListOf(),
     val constraints: MutableList<Step> = mutableListOf(),
     val actions: MutableList<Step> = mutableListOf(),
 ) {
     fun toJson(): JSONObject = JSONObject()
-        .put("id", id).put("name", name).put("enabled", enabled).put("stopOnError", stopOnError)
+        .put("id", id).put("name", name).put("enabled", enabled).put("stopOnError", stopOnError).put("favorite", favorite).put("speed", speed)
         .put("triggers", array(triggers)).put("constraints", array(constraints)).put("actions", array(actions))
 
     /** Copia independiente con otro identificador. */
@@ -61,6 +65,8 @@ class Macro(
             json.optString("name", "Macro"),
             json.optBoolean("enabled", true),
             json.optBoolean("stopOnError", false),
+            json.optBoolean("favorite", false),
+            json.optInt("speed", 100).coerceIn(10, 1000),
             steps(json, "triggers"), steps(json, "constraints"), steps(json, "actions"),
         )
 

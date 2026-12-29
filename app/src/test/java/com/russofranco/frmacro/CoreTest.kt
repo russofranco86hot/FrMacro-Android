@@ -213,4 +213,96 @@ class CoreTest {
         pages.forEachIndexed { i, page -> TextTools.merge(rows, page, pages.getOrElse(i - 1) { emptyList() }) }
         assertEquals(listOf("Cabecera") + (0..64).map { "fila $it" }, rows)
     }
+
+    @Test fun disabledStepsAndTimeLimit() {
+        assertEquals(listOf("a", "c"), run(log("a"), log("b").apply { off = true }, log("c")).done)
+        val copy = Step.fromJson(log("b").apply { off = true }.copy().toJson())
+        assertTrue(copy.off)
+        val started = System.nanoTime()
+        val host = run(Step.of("repeat", "times" to 0, "seconds" to 1), Step.of("wait", "ms" to 100), log("x"), Step("endrepeat"), log("fin"))
+        assertEquals("fin", host.done.last())
+        assertTrue(host.done.size in 5..12)
+        assertTrue(System.nanoTime() - started < 3_000_000_000)
+    }
+
+    @Test fun speedChangesOnlyWaits() {
+        val macro = Macro.fromJson(Macro(speed = 1000, favorite = true, actions = mutableListOf(Step.of("wait", "ms" to 2000), log("x"))).toJson())
+        assertTrue(macro.favorite)
+        val started = System.nanoTime()
+        Engine(FakeHost()).run(Run(macro))
+        assertTrue((System.nanoTime() - started) / 1_000_000 in 190..1500)
+    }
+
+    /** Pantalla con ruido suave y varios "iconos" parecidos entre sí. */
+    private fun picture(w: Int, h: Int, seed: Long): Pixels {
+        val random = Random(seed)
+        val data = IntArray(w * h) { val v = 200 + random.nextInt(12); (v shl 16) or (v shl 8) or v }
+        repeat(60) {
+            val color = random.nextInt(0xFFFFFF); val x = random.nextInt(w - 60); val y = random.nextInt(h - 60); val r = 8 + random.nextInt(22)
+            for (dy in -r..r) for (dx in -r..r) if (dx * dx + dy * dy <= r * r) data[(y + 30 + dy) * w + x + 30 + dx] = color
+        }
+        return Pixels(w, h, data)
+    }
+
+    private fun crop(p: Pixels, x: Int, y: Int, w: Int, h: Int) = Pixels(w, h, IntArray(w * h) { p.data[(y + it / w) * p.width + x + it % w] })
+
+    @Test fun findsImageAnywhere() {
+        val screen = picture(720, 1280, 1)
+        for ((w, h) in listOf(40 to 40, 60 to 48, 130 to 90, 300 to 200)) for ((x, y) in listOf(101 to 203, 333 to 777, 417 to 1079)) {
+            val hit = ImageMatch.find(screen, crop(screen, x, y, w, h), 80)
+            assertNotNull("$w x $h en $x,$y", hit)
+            assertEquals("$w x $h", x to y, hit!!.x to hit.y)
+            assertTrue(hit.score >= 99)
+        }
+    }
+
+    @Test fun imageToleratesBrightnessButRejectsOthers() {
+        val screen = picture(720, 1280, 2)
+        // Un recorte liso encajaría en cualquier parte: se busca uno con dibujo
+        val (x0, y0) = (0 until 600 step 50).firstNotNullOf { x -> (300 until 1100 step 50).firstOrNull { y -> crop(screen, x, y, 70, 70).data.map { it and 0xF0F0F0 }.distinct().size >= 4 }?.let { x to it } }
+        val wanted = crop(screen, x0, y0, 70, 70)
+        assertFalse(ImageMatch.isPlain(wanted))
+        assertTrue(ImageMatch.isPlain(Pixels(20, 20, IntArray(400) { 0x336699 })))
+        val brighter = Pixels(720, 1280, IntArray(screen.data.size) { i ->
+            var c = 0
+            for (shift in listOf(16, 8, 0)) c = c or (minOf(255, (screen.data[i] shr shift and 255) + 12) shl shift)
+            c
+        })
+        assertEquals(x0 to y0, ImageMatch.find(brighter, wanted, 80)?.let { it.x to it.y })
+        for (seed in 10L..14L) assertNull(ImageMatch.find(picture(720, 1280, seed), wanted, 80))
+        assertNull(ImageMatch.find(Pixels(720, 1280, IntArray(720 * 1280) { 0xFFFFFF }), wanted, 80))
+        assertNull(ImageMatch.find(crop(screen, 0, 0, 50, 50), wanted, 80))
+    }
+
+    @Test fun pdfOffsetsAreRight() {
+        val out = java.io.ByteArrayOutputStream()
+        PdfWriter(out).apply { page(byteArrayOf(1, 2, 3), 100, 200); page(ByteArray(500), 300, 100); finish() }
+        val text = out.toString("ISO-8859-1")
+        assertTrue(text.startsWith("%PDF-1.4") && text.endsWith("%%EOF\n"))
+        val table = Regex("startxref\n(\\d+)").find(text)!!.groupValues[1].toInt()
+        assertTrue(text.substring(table).startsWith("xref\n0 9\n"))
+        Regex("(\\d{10}) 00000 n").findAll(text).forEachIndexed { i, m -> assertTrue(text.substring(m.groupValues[1].toInt()).startsWith("${i + 1} 0 obj")) }
+        assertTrue("MediaBox[0 0 595 1190]" in text)
+    }
+
+    /** Android 11 sólo permite una captura por segundo, justo lo que tarda en parpadear el cursor de texto. */
+    @Test fun cursorBlinkingAtTheCaptureRateIsNotAChange() {
+        for (phase in 0L until 1000L step 90) for (swipe in listOf(220L, 450L, 700L)) {
+            var clock = phase
+            var next = 0L
+            val screen = object : ScrollLoop.Screen<Int> {
+                override fun grab(): ScrollLoop.Frame<Int> {
+                    clock = maxOf(clock + 20, next)
+                    next = clock + 1000
+                    val rows = Array(400) { y -> IntArray(200) { x -> if (y in 100..149 && x in 30..35 && clock / 500 % 2 == 0L) 1 else y } }
+                    return ScrollLoop.Frame(rows, 0)
+                }
+                override fun discard(frame: ScrollLoop.Frame<Int>) = Unit
+                override fun advance() { clock += swipe }
+                override fun sleep(ms: Long) { clock += ms }
+                override fun sameApp() = true
+            }
+            assertEquals("fase $phase, gesto $swipe", ScrollEnd.NEVER_MOVED to 1, ScrollLoop.run(screen, 700, true, 0) { _, _ -> true })
+        }
+    }
 }

@@ -1,7 +1,7 @@
 plugins { id("com.android.application") }
 
 // En GitHub Actions cada compilación recibe un número mayor: así el móvil la acepta como actualización
-val build = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+val build = (System.getenv("GITHUB_RUN_NUMBER") ?: "2").toInt()
 
 android {
     namespace = "com.russofranco.frmacro"
@@ -12,7 +12,7 @@ android {
         minSdk = 30
         targetSdk = 36
         versionCode = build
-        versionName = "1.0.$build"
+        versionName = "1.1.$build"
     }
 
     // La clave no está en el repositorio: GitHub Actions la toma de los secretos (ver .github/workflows/apk.yml)

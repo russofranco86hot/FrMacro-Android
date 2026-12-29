@@ -100,6 +100,16 @@ object Store {
         get() = prefs.getBoolean("jpeg", false)
         set(value) = prefs.edit().putBoolean("jpeg", value).apply()
 
+    /** Macro que lanza el botón de los ajustes rápidos. */
+    var tileMacro: String
+        get() = prefs.getString("tile", "")!!
+        set(value) = prefs.edit().putString("tile", value).apply()
+
+    /** Últimas opciones del clicker: pausa, vueltas, segundos y variación. */
+    var clicker: List<String>
+        get() = prefs.getString("clicker", "500,0,0,0")!!.split(',')
+        set(value) = prefs.edit().putString("clicker", value.joinToString(",")).apply()
+
     // ---------- Registro ----------
 
     fun log(text: String) {

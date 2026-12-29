@@ -52,6 +52,7 @@ class PageActivity : Activity() {
         root.addView(count)
         root.addView(Button(this).apply { text = "Sumar"; setOnClickListener { count.text = "clics ${++clicks}" } }, 400, 200)
         root.addView(EditText(this).apply { hint = "campo"; showSoftInputOnFocus = false }, -1, 120)
+        root.addView(Icon().apply { setOnClickListener { count.text = "icono tocado" } }, LinearLayout.LayoutParams(96, 96).apply { leftMargin = 377; topMargin = 211 })
     }
 
     private fun pages(): View {
@@ -75,6 +76,17 @@ class PageActivity : Activity() {
                 return true
             }
         }.apply { addView(row) }
+    }
+
+    /** Icono sin texto. prueba/probar.py dibuja el mismo para buscarlo. */
+    private inner class Icon : View(this) {
+        override fun onDraw(canvas: Canvas) {
+            val paint = android.graphics.Paint()
+            for (y in 0..7) for (x in 0..7) {
+                paint.color = Color.rgb((x * 53 + y * 29) % 256, (x * 91 + y * 17) % 256, (x * y * 37) % 256)
+                canvas.drawRect(x * 12f, y * 12f, x * 12f + 12, y * 12f + 12, paint)
+            }
+        }
     }
 
     private inner class Blinker : View(this) {

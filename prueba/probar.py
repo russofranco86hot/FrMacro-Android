@@ -5,6 +5,7 @@ Cada macro de prueba se lanza sola cuando la app de demostración muestra su cab
 Uso: probar.py CARPETA_DE_RESULTADOS [PRUEBA...]
 En un emulador sin aceleración, alarga las esperas con la variable LENTO (por ejemplo LENTO=4).
 """
+import base64
 import http.server
 import json
 import os
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 
 PACKAGE = "com.russofranco.frmacro"
 SERVICE = f"{PACKAGE}/{PACKAGE}.service.FrService"
@@ -63,6 +65,15 @@ def page(tag, mode, *extra):
     shell(f"am start -n demo.page/demo.PageActivity --es mode {mode} --es tag {tag} {' '.join(extra)}")
 
 
+def icon():
+    """PNG igual que el icono de la app de demostración."""
+    rows = b"".join(b"\0" + b"".join(bytes(((x // 12 * 53 + y // 12 * 29) % 256, (x // 12 * 91 + y // 12 * 17) % 256, (x // 12) * (y // 12) * 37 % 256))
+                                     for x in range(96)) for y in range(96))
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 96, 96, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+    return base64.b64encode(png).decode()
+
+
 def step(kind, **params):
     return {"type": kind, "params": params}
 
@@ -74,7 +85,7 @@ def macro(name, *actions, triggers=None, constraints=()):
 
 MACROS = [
     macro("Larga", step("longshot", target="window"), step("log", text="hecho")),
-    macro("Bajar", step("autoscroll", method="down"), step("log", text="capturas={capturas}")),
+    macro("Bajar", step("autoscroll", method="down", pdf=True), step("log", text="capturas={capturas}")),
     macro("Lista", step("autoscroll", method="node"), step("log", text="capturas={capturas}")),
     macro("Paginas", step("autoscroll", method="right"), step("log", text="capturas={capturas}")),
     macro("Region", step("autoscroll", method="right", target="region", rect="0,300,720,600"), step("log", text="capturas={capturas}")),
@@ -82,6 +93,9 @@ MACROS = [
     macro("Copiar", step("copy_scroll", to="var", var="todo"), step("write", file="todo.txt", text="{todo}", append=False), step("log", text="copiado")),
     macro("Clics", step("repeat", times=5), step("tap_text", text="Sumar"), step("endrepeat"),
           step("wait_for", cond=step("c_text", text="clics 5"), timeout=8000), step("log", text="cumplido={cumplido}")),
+    macro("Imagen", {**step("log", text="NO DEBE SALIR"), "off": True}, step("tap_image", image=icon(), timeout=15000),
+          step("wait_for", cond=step("c_text", text="icono tocado"), timeout=8000), step("log", text="icono={cumplido} en {imagen}")),
+    macro("Acceso", step("log", text="acceso directo"), triggers=[step("t_interval", minutes=9999)]),
     macro("Escribir", step("tap", at="300,520"), step("wait", ms=1500), step("input", text="hola {macro}"),
           step("wait_for", cond=step("c_text", text="hola Escribir"), timeout=8000), step("log", text="escrito={cumplido}")),
     macro("Ocr", step("read_region", rect="0,40,720,500", var="leido"), step("log", text="ocr={leido}")),
@@ -155,6 +169,7 @@ def main():
     for tag, mode, pattern, seconds, *extra in [
         ("Clics", "botones", "cumplido=si", 60),
         ("Escribir", "botones", "escrito=si", 60),
+        ("Imagen", "botones", "icono=si en 425,", 90),
         ("Color", "botones", "amarillo", 60),
         ("Ocr", "botones", r"(?s)ocr=.*CAB Ocr.*clics 0", 90),
         ("Paginas", "pages", "capturas=5", 180),
@@ -175,6 +190,9 @@ def main():
     expect("Varios", "varios 14 123 b7 200", 60, since="Varios")
     expect("Cerrar", "demo cerrada", 30)
     expect("Abrir", "reabierta=si", 40, since="Varios")
+
+    shell(f"am start -n {PACKAGE}/.ui.RunActivity --es id Acceso")
+    expect("Acceso", "acceso directo", 20)
 
     double_volume()
     expect("Volumen", "doble volumen", 20)
@@ -205,9 +223,17 @@ def interface():
     shell("input tap 48 548")
     time.sleep(3 * SLOW)
     shot("2-panel")
-    shell(f"input keyevent 4; am start -n {PACKAGE}/.ui.MainActivity")
-    time.sleep(4 * SLOW)
-    shot("3-app")
+    # Coordenadas para 720x1280 a 320 ppp
+    for name, command in [
+        ("3-inicio", f"input keyevent 4; am start -n {PACKAGE}/.ui.MainActivity"),
+        ("4-macros", "input tap 270 1210"),
+        ("5-editor", "input tap 300 420"),
+        ("6-acciones", f"am start -n {PACKAGE}/.ui.StepActivity --es role ACTION"),
+        ("7-disparadores", f"am start -n {PACKAGE}/.ui.StepActivity --es role TRIGGER --activity-clear-task"),
+    ]:
+        shell(command)
+        time.sleep(3 * SLOW)
+        shot(name)
 
 
 def check_files():
@@ -220,6 +246,16 @@ def check_files():
     print("BIEN  texto completo y sin repetir" if ok else f"MAL   texto copiado: {lines}")
     if not ok:
         failures.append("texto copiado")
+    adb("pull", "/sdcard/Documents/FrMacro", str(OUT / "documentos"))
+    pdfs = list((OUT / "documentos").rglob("*.pdf"))
+    for pdf in pdfs:
+        data = pdf.read_bytes()
+        pages = int(re.search(rb"/Count (\d+)", data)[1]) if data.startswith(b"%PDF") and data.endswith(b"%%EOF\n") else 0
+        print(f"BIEN  PDF de {pages} páginas" if pages in (6, 7) else f"MAL   PDF de {pages} páginas")
+        if pages not in (6, 7):
+            failures.append("PDF")
+    if not pdfs and (not sys.argv[2:] or "Bajar" in sys.argv[2:]):
+        failures.append("falta el PDF")
     for image in list((OUT / "imagenes").rglob("*Larga_*.png")):
         width, height = struct.unpack(">II", image.read_bytes()[16:24])
         ok = 5000 < height < 6200
