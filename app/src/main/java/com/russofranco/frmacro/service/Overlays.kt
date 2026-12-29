@@ -45,6 +45,7 @@ class Overlays(private val service: FrService) {
     private var bubble: TextView? = null
     private var panel: View? = null
     private var toast: Toast? = null
+    private var toastEnd = 0L
 
     // ---------- Ventanas ----------
 
@@ -79,6 +80,9 @@ class Overlays(private val service: FrService) {
 
     /** Desde el hilo de una macro: quita nuestras ventanas de la imagen mientras se captura. */
     fun <T> hiddenWhile(action: () -> T): T {
+        // Un aviso nuestro saldría en la imagen y, al desaparecer, parecería un cambio de página
+        val message = onMain { toast.also { it?.cancel(); toast = null } != null && SystemClock.uptimeMillis() < toastEnd }
+        if (message) Thread.sleep(500)
         val visible = onMain { windows.keys.any { it.visibility == View.VISIBLE } }
         if (!visible) return action()
         onMain { windows.keys.forEach { it.alpha = 0f } }
@@ -121,6 +125,7 @@ class Overlays(private val service: FrService) {
         main.post {
             toast?.cancel()
             toast = Toast.makeText(service, text, if (ms > 3000) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).also { it.show() }
+            toastEnd = SystemClock.uptimeMillis() + 4500
         }
     }
 
